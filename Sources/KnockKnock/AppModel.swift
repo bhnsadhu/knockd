@@ -132,7 +132,6 @@ final class AppModel {
     var serviceNeedsUpdate = false {
         didSet { if serviceNeedsUpdate { grouper.reset() } }
     }
-    var lastPattern: String?
     var lastSlot: TriggerSlot?
     var lastTapSide: Side?
     var tapPulse = 0
@@ -382,7 +381,6 @@ final class AppModel {
         let action = config.action(for: slot)
         lastSlot = slot
         let sideNote = side == .unknown ? "side unknown" : "\(side.rawValue) \(Int(confidence * 100))%"
-        lastPattern = slot.title + (side == .unknown ? "" : " · \(Int(confidence * 100))% sure")
 
         guard action.isOn else {
             KnockLog.ignored("\(slot.title) is off (\(sideNote))" + droppedNote)

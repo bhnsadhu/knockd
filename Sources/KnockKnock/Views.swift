@@ -15,46 +15,6 @@ extension AppModel.Health {
     }
 }
 
-/// Live knock strength on a log scale, with the trigger threshold marked.
-struct LevelMeter: View {
-    var level: Double
-    var threshold: Double
-
-    private static let low = log10(0.002)
-    private static let high = log10(1.0)
-
-    private func position(_ value: Double) -> Double {
-        min(max((log10(max(value, 0.002)) - Self.low) / (Self.high - Self.low), 0), 1)
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule()
-                    .fill(level > threshold ? Color.accentColor : Color.secondary.opacity(0.6))
-                    .frame(width: max(geo.size.width * position(level), 4))
-                Rectangle()
-                    .fill(.red)
-                    .frame(width: 2, height: geo.size.height + 4)
-                    .offset(x: geo.size.width * position(threshold) - 1)
-            }
-        }
-        .frame(height: 6)
-        .accessibilityLabel("Knock strength")
-        .accessibilityValue(String(format: "%.3f g, threshold %.3f g", level, threshold))
-    }
-}
-
-/// The only views that read the 10 Hz sensor status, so nothing else redraws with it.
-struct LiveMeter: View {
-    let model: AppModel
-
-    var body: some View {
-        LevelMeter(level: model.status?.level ?? 0, threshold: model.status?.threshold ?? model.config.threshold)
-    }
-}
-
 struct LiveStatus: View {
     let model: AppModel
 
@@ -494,17 +454,6 @@ struct SettingsPage: View {
                 set: { model.config.threshold = Sensitivity.threshold(for: $0) })
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 2)
-            VStack(alignment: .leading, spacing: 0) { content() }
-                .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-
     private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack {
             Text(title)
@@ -514,42 +463,27 @@ struct SettingsPage: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
         }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 36)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            section("Detection") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Knock strength, live").font(.caption).foregroundStyle(.secondary)
-                    LiveMeter(model: model)
-                    Slider(value: sensitivity) { Text("Sensitivity") }
-                    HStack {
-                        Text("Firmer knocks")
-                        Spacer()
-                        Text("Lighter knocks")
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Sensitivity")
+                Slider(value: sensitivity) {
+                    Text("Sensitivity")
+                } minimumValueLabel: {
+                    Text("Firm").font(.caption).foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Text("Light").font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(10)
-                Divider().padding(.leading, 10)
-                switchRow("Ignore knocks while typing or clicking", isOn: $model.config.suppressWhileTyping)
+                .labelsHidden()
             }
+            switchRow("Ignore knocks while typing", isOn: $model.config.suppressWhileTyping)
             if model.config.suppressWhileTyping && !model.accessibilityTrusted {
                 Banner(text: "Typing detection needs permission.", button: "Allow…") { model.requestAccessibility() }
             }
-            section("General") {
-                switchRow("Play a sound when a trigger runs", isOn: $model.config.playSound)
-                Divider().padding(.leading, 10)
-                switchRow("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
-            }
-            Button(model.loadingShortcuts ? "Refreshing…" : "Refresh Shortcuts") { model.reloadShortcuts() }
-                .disabled(model.loadingShortcuts)
-                .controlSize(.small)
-            if let last = model.lastPattern {
-                Text("Last: \(last)").font(.caption).foregroundStyle(.secondary)
-            }
+            switchRow("Play a sound", isOn: $model.config.playSound)
+            switchRow("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
         }
     }
 }
