@@ -34,7 +34,7 @@ The dropdown has media keys, two screenshot options (whole screen or pick an are
 
 ## Tuning and debugging
 
-- **Sensitivity** is set by the left/right setup from how hard you knock. Recalibrate if knocks stop registering.
+- **Sensitivity** is set by the left/right setup from how hard you knock. Use **Teach my knock** again if knocks stop registering.
 - **Typing and clicking** shake the chassis too, so knocks within about 0.3 s of a key press or click are ignored.
 - **Moving the Mac** pauses detection.
 - **Knock log**: `~/Library/Logs/KnockKnock.log` lists every knock and pattern, and says why nothing fired when nothing did (too slow, too many knocks, just typed, no action set).

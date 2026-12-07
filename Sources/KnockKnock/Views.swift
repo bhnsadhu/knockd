@@ -108,8 +108,15 @@ struct MenuView: View {
                 SettingsPage(model: model)
             } else {
                 if model.config.sideModel == nil {
-                    Banner(text: "Teach it left from right first.", button: "Start") { model.startCalibration() }
-                        .disabled(!model.connected)
+                    Banner(text: "Teach it your knock first: 8 on the left, 8 on the right.", button: "Start") {
+                        model.startCalibration()
+                    }
+                    .disabled(!model.connected)
+                } else if let side = model.config.sideModel, side.accuracy < AppModel.minSideConfidence {
+                    Banner(text: "Your left and right knocks look alike, so some won’t run.", button: "Teach again") {
+                        model.startCalibration()
+                    }
+                    .disabled(!model.connected)
                 }
                 if needsAccessibility {
                     Banner(text: "Key presses need permission.", button: "Allow…") { model.requestAccessibility() }
@@ -134,7 +141,7 @@ struct MenuView: View {
                 }
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
-                    Button("Recalibrate") { model.startCalibration() }.controlSize(.small)
+                    Button("Teach my knock") { model.startCalibration() }.controlSize(.small)
                 }
                 Button("Quit") { NSApp.terminate(nil) }.controlSize(.small)
             }
@@ -515,19 +522,6 @@ struct SettingsPage: View {
             if let last = model.lastPattern {
                 Text("Last: \(last)").font(.caption).foregroundStyle(.secondary)
             }
-            if !model.log.isEmpty {
-                Text("Recent activity").font(.caption.bold())
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(model.log.suffix(8).reversed()) { entry in
-                            Text(entry.text).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .font(.caption)
-                    .textSelection(.enabled)
-                }
-                .frame(maxHeight: 100)
-            }
         }
         .toggleStyle(.checkbox)
     }
@@ -558,6 +552,9 @@ struct CalibrationView: View {
         VStack(spacing: 12) {
             Text(isLeft ? "Knock on the left of the trackpad" : "Now knock on the right")
                 .font(.headline)
+            Text("KnockKnock learns how you knock, so it only answers to you.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 ForEach(0..<CalibrationSession.perSide, id: \.self) { i in
                     Circle()
@@ -584,12 +581,12 @@ struct CalibrationView: View {
     private func result(_ session: CalibrationSession) -> some View {
         VStack(spacing: 10) {
             if let side = session.result {
-                Label("Saved", systemImage: "checkmark.circle.fill")
+                Label("Learned your knock", systemImage: "checkmark.circle.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
-                Text(side.accuracy >= 0.8
-                     ? "Left and right knocks look clearly different."
-                     : "Left and right look alike. Knock nearer the outer edges, then try again.")
+                Text(side.accuracy >= AppModel.minSideConfidence
+                     ? "Your left and right knocks look clearly different."
+                     : "Your left and right knocks look alike, so some won’t run. Knock nearer the outer edges and try again.")
                     .font(.callout)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)

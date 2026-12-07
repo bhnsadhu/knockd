@@ -77,18 +77,47 @@ enum ActionRunner {
         }
     }
 
-    private static func activate(_ app: NSRunningApplication) -> Bool {
-        guard !app.isTerminated else { return false }
-        if app.isActive { return true }
+    /// Brings a running app forward without a reopen event, so it never opens
+    /// an extra window. A background app's own `activate()` is often refused
+    /// since macOS 14, so with Accessibility it also asks the app to be frontmost.
+    static func bringToFront(_ app: NSRunningApplication) {
+        guard !app.isTerminated, !app.isActive else { return }
         NSApp?.yieldActivation(to: app)
-        return app.activate()
+        _ = app.activate()
+        if AXIsProcessTrusted() {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.5)
+            AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+    }
+
+    /// Waits until `app` is active, up to `timeout`. Calls back once, with whether it got there.
+    static func waitUntilActive(_ app: NSRunningApplication, timeout: Double,
+                                completion: @escaping (Bool) -> Void) {
+        let deadline = DispatchTime.now() + timeout
+        func check() {
+            if app.isTerminated { return completion(false) }
+            if app.isFinishedLaunching && app.isActive { return completion(true) }
+            if DispatchTime.now() >= deadline { return completion(false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: check)
+        }
+        check()
     }
 
     private static func openApplication(at url: URL, completion: @escaping (String?) -> Void) {
         if let app = runningApplication(url.path) {
-            completion(activate(app) ? nil : "Could not activate the app. Try again.")
+            bringToFront(app)
+            waitUntilActive(app, timeout: 1.5) { active in
+                guard !active else { return completion(nil) }
+                // Last resort: Launch Services can always activate, at the cost of a reopen event.
+                launch(url, completion: completion)
+            }
             return
         }
+        launch(url, completion: completion)
+    }
+
+    private static func launch(_ url: URL, completion: @escaping (String?) -> Void) {
         if let bundleID = Bundle(url: url)?.bundleIdentifier {
             NSApp?.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
         }
@@ -122,11 +151,8 @@ enum ActionRunner {
         }
         if let app = runningApplication(identifier) {
             // Activate the existing instance without a reopen event creating another window.
-            guard activate(app) else {
-                completion(.failure(CommandError("Could not activate \(action.targetName). Try again.")))
-                return
-            }
-            waitForApplication(app, deadline: .now() + 5, completion: completion)
+            bringToFront(app)
+            waitForApplication(app, completion: completion)
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -139,29 +165,43 @@ enum ActionRunner {
                     return
                 }
                 // Opening is asynchronous; a fixed delay can send keys before a window is ready.
-                waitForApplication(app, deadline: .now() + 5, completion: completion)
+                waitForApplication(app, completion: completion)
             }
         }
     }
 
-    private static func waitForApplication(_ app: NSRunningApplication, deadline: DispatchTime,
+    /// The command goes to this app's own process either way, so it can never
+    /// land in whatever app happened to be in front. Coming forward first is
+    /// only for show: if the app is slow to activate, the command still runs
+    /// once rather than failing and tempting a second knock.
+    private static func waitForApplication(_ app: NSRunningApplication,
                                            completion: @escaping (Result<NSRunningApplication, CommandError>) -> Void) {
-        guard !app.isTerminated, DispatchTime.now() < deadline else {
-            completion(.failure(CommandError("The app did not become active. Open it and try again.")))
-            return
-        }
-        if app.isFinishedLaunching && app.isActive {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                guard !app.isTerminated, app.isActive, AXIsProcessTrusted() else {
-                    completion(.failure(CommandError("The app lost focus or Accessibility permission. Try again.")))
-                    return
+        waitUntilLaunched(app, deadline: .now() + 5) { launched in
+            guard launched else {
+                completion(.failure(CommandError("The app did not finish opening. Try again.")))
+                return
+            }
+            bringToFront(app)
+            waitUntilActive(app, timeout: 1.5) { active in
+                // Let a freshly activated window become key before the command arrives.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (active ? 0.15 : 0)) {
+                    guard !app.isTerminated, AXIsProcessTrusted() else {
+                        completion(.failure(CommandError("The app quit or Accessibility permission was removed.")))
+                        return
+                    }
+                    completion(.success(app))
                 }
-                completion(.success(app))
             }
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                waitForApplication(app, deadline: deadline, completion: completion)
-            }
+        }
+    }
+
+    private static func waitUntilLaunched(_ app: NSRunningApplication, deadline: DispatchTime,
+                                          completion: @escaping (Bool) -> Void) {
+        if app.isTerminated { return completion(false) }
+        if app.isFinishedLaunching { return completion(true) }
+        if DispatchTime.now() >= deadline { return completion(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            waitUntilLaunched(app, deadline: deadline, completion: completion)
         }
     }
 

@@ -42,6 +42,24 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(g.pendingCount, 1)
     }
 
+    func testDropsEchoAndFaintNoiseBeforeCounting() {
+        func t(_ time: Double, _ m: Double) -> Tap {
+            var x = tap(at: time); x.magnitude = m; return x
+        }
+        var g = PatternGrouper(maxGap: 0.6)
+        _ = g.add(t(0, 0.10)); _ = g.add(t(0.14, 0.044)); _ = g.add(t(0.4, 0.09))
+        XCTAssertEqual(g.poll(now: 1.1)?.count, 2)
+        XCTAssertEqual(g.lastDroppedCount, 1)
+
+        // A soft but even triple stays a triple.
+        _ = g.add(t(2, 0.035)); _ = g.add(t(2.33, 0.017)); _ = g.add(t(2.72, 0.033))
+        XCTAssertEqual(g.poll(now: 3.5)?.count, 3)
+
+        // Fast, evenly strong knocks are not echoes.
+        _ = g.add(t(5, 0.056)); _ = g.add(t(5.15, 0.085)); _ = g.add(t(5.3, 0.071))
+        XCTAssertEqual(g.poll(now: 6)?.count, 3)
+    }
+
     // MARK: Detector
 
     func testDetectsTwoSyntheticKnocks() {

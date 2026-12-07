@@ -113,6 +113,18 @@ final class AppModel {
     @ObservationIgnored private let runAction: (TriggerAction, @escaping (String?) -> Void) -> Void
     @ObservationIgnored private var grouper = PatternGrouper()
     @ObservationIgnored private var recentInput: [Double] = []
+    /// Knocks before this time are ignored: the action's own sound and the
+    /// user's follow-through shake the chassis right after a trigger fires.
+    @ObservationIgnored private var quietUntil = -Double.infinity
+    /// Latest knock or tick time, on the same clock as knock timestamps.
+    @ObservationIgnored private var latestTime = -Double.infinity
+
+    /// How long after a trigger fires, and after its action finishes, knocks are ignored.
+    static let cooldownAfterFire = 1.2
+    static let cooldownAfterAction = 0.8
+    /// A pattern whose side is less certain than this does nothing, so a
+    /// muddled knock never runs the other side's action.
+    static let minSideConfidence = 0.8
     @ObservationIgnored private let client = DaemonClient()
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var inputMonitor: InputMonitor?
@@ -190,7 +202,7 @@ final class AppModel {
             daemonError = nil
             serviceNeedsUpdate = (message.detectorRevision ?? 0) < TapDetector.revision
             if serviceNeedsUpdate {
-                KnockLog.write("Background service needs detector revision \(TapDetector.revision); reinstall KnockKnock.")
+                KnockLog.event("Background service is outdated (needs detector revision \(TapDetector.revision)). Reinstall KnockKnock.")
             }
         case .status:
             status = message.status
@@ -205,11 +217,10 @@ final class AppModel {
     func handleTap(_ tap: Tap) {
         let nearInput = isNearInput(tap.time)
         let guess = config.sideModel?.classify([tap])
-        let note = String(format: "knock %.3f g, %@", tap.magnitude,
-                          guess.map { "\($0.side.rawValue) \(Int($0.confidence * 100))%" } ?? "side unknown")
 
         if calibration != nil {
-            KnockLog.write(note + (nearInput ? " — ignored in calibration (just clicked/typed)" : " — calibration"))
+            flushSkipped()
+            KnockLog.knock(tap, guess: guess, skipped: nearInput ? "typing" : nil)
             if !nearInput { calibration?.add(tap) }
             tapPulse += 1
             if calibration?.step == .done { commitCalibration() }
@@ -217,21 +228,31 @@ final class AppModel {
         }
         guard canListen else {
             grouper.reset()
-            KnockLog.write(note + " — ignored (detection paused or unavailable)")
+            skip("paused", at: tap.time)
             return
         }
         if config.suppressWhileTyping && nearInput {
             grouper.reset()
-            KnockLog.write(note + " — ignored (just clicked/typed)")
+            skip("typing or clicking", at: tap.time)
             return
         }
-        KnockLog.write(note)
+        latestTime = max(latestTime, tap.time)
+        if !runningSlots.isEmpty || tap.time < quietUntil {
+            // Stay quiet until this burst ends, so its tail can't become a pattern.
+            quietUntil = max(quietUntil, tap.time + config.maxGap)
+            grouper.reset()
+            flushSkipped()
+            KnockLog.knock(tap, guess: guess, skipped: "a trigger just fired")
+            return
+        }
+        flushSkipped()
+        KnockLog.knock(tap, guess: guess)
 
         lastTapSide = guess?.side ?? .unknown
         tapPulse += 1
         let pattern = grouper.add(tap)
         logRejectedGroup()
-        if let pattern { fire(pattern) }
+        if let pattern { fire(pattern, at: tap.time) }
     }
 
     private var canListen: Bool {
@@ -240,33 +261,59 @@ final class AppModel {
     }
 
     func tick(now: Double = Date().timeIntervalSince1970) {
+        latestTime = max(latestTime, now)
+        if let skipped, now - skipped.last > 3 { flushSkipped() }
         guard canListen else {
             grouper.reset()
             return
         }
         let pattern = grouper.poll(now: now)
         logRejectedGroup()
-        if let pattern { fire(pattern) }
+        if let pattern { fire(pattern, at: now) }
+    }
+
+    /// Knocks skipped while typing or paused are collapsed into one line.
+    @ObservationIgnored private var skipped: (reason: String, count: Int, last: Double)?
+
+    private func skip(_ reason: String, at time: Double) {
+        if skipped?.reason != reason { flushSkipped() }
+        skipped = (reason, (skipped?.count ?? 0) + 1, time)
+    }
+
+    private func flushSkipped() {
+        guard let skipped else { return }
+        self.skipped = nil
+        KnockLog.detail("\(skipped.count) knock\(skipped.count == 1 ? "" : "s") skipped while \(skipped.reason)")
+    }
+
+    private var droppedNote: String {
+        let n = grouper.lastDroppedCount
+        return n == 0 ? "" : " (\(n) echo\(n == 1 ? "" : "es") ignored)"
     }
 
     private func logRejectedGroup() {
         guard let count = grouper.lastRejectedCount else { return }
-        KnockLog.write(count == 1
-            ? "→ single knock, no pattern (next knock came too late or never)"
-            : "→ \(count) knocks in a row, ignored (only ×2 and ×3 are triggers)")
+        KnockLog.ignored(count == 1
+            ? "single knock: no second knock in time" + droppedNote
+            : "\(count) knocks in a row: only ×2 and ×3 are triggers" + droppedNote)
         grouper.clearRejected()
     }
 
-    private func fire(_ pattern: KnockPattern) {
+    private func fire(_ pattern: KnockPattern, at now: Double) {
         guard canListen else { return }
         // A keyboard/click event can arrive after its vibration was detected.
         guard !config.suppressWhileTyping || !pattern.taps.contains(where: { isNearInput($0.time) }) else {
-            KnockLog.write("→ pattern ignored (just clicked/typed)")
+            KnockLog.ignored("×\(pattern.count): typing or clicking at the same time")
             return
         }
         let (side, confidence) = config.sideModel?.classify(pattern.taps) ?? (.unknown, 0)
         guard side != .unknown else {
             addLog("Set up left and right knocks before running actions.")
+            return
+        }
+        guard confidence >= Self.minSideConfidence else {
+            KnockLog.ignored("×\(pattern.count): not sure which side (\(side.rawValue) \(Int(confidence * 100))%)" + droppedNote)
+            addLog("Knock ×\(pattern.count): not sure which side. Try again.")
             return
         }
         guard let slot = resolveSlot(side: side, count: pattern.count) else { return }
@@ -276,11 +323,12 @@ final class AppModel {
         lastPattern = slot.title + (side == .unknown ? "" : " · \(Int(confidence * 100))% sure")
 
         guard action.isOn else {
-            KnockLog.write("→ ×\(pattern.count) (\(sideNote)) → \(slot.title): off")
+            KnockLog.ignored("\(slot.title) is off (\(sideNote))" + droppedNote)
             addLog("\(slot.title) is off")
             return
         }
-        KnockLog.write("→ ×\(pattern.count) (\(sideNote)) → \(slot.title) → \(action.summary)")
+        KnockLog.fired("\(slot.title) → \(action.summary)   (\(sideNote))" + droppedNote)
+        quietUntil = now + Self.cooldownAfterFire
         flashIcon()
         if config.playSound { NSSound(named: "Tink")?.play() }
         run(action, for: slot)
@@ -352,10 +400,13 @@ final class AppModel {
         runningSlots.insert(slot)
         addLog("\(slot.title): running \(action.displayName)…")
         runAction(action) { [weak self] error in
-            self?.runningSlots.remove(slot)
-            if let error { KnockLog.write("  action failed: \(error)") }
+            guard let self else { return }
+            self.runningSlots.remove(slot)
+            self.grouper.reset()
+            self.quietUntil = max(self.quietUntil, self.latestTime + Self.cooldownAfterAction)
+            if let error { KnockLog.event("\(slot.title) failed: \(error)") }
             let success = action.kind == .appKeystroke ? "Sent to \(action.targetName): \(action.value)" : action.displayName
-            self?.addLog(error.map { "\(slot.title) failed: \($0)" } ?? "\(slot.title) → \(success)")
+            self.addLog(error.map { "\(slot.title) failed: \($0)" } ?? "\(slot.title) → \(success)")
         }
     }
 
@@ -387,6 +438,7 @@ final class AppModel {
 
     func startCalibration() {
         grouper.reset()
+        KnockLog.event("Teaching your knock: 8 left, then 8 right")
         calibration = CalibrationSession()
     }
 
@@ -408,9 +460,9 @@ final class AppModel {
         updated.calibrationRight = session.right.map(\.features)
         if let t = session.suggestedThreshold { updated.threshold = t }
         config = updated
-        KnockLog.write(String(format: "calibration saved: %d%% accurate, threshold %.3f g",
+        KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, threshold %.3f g",
                               Int(model.accuracy * 100), updated.threshold))
-        addLog("Calibrated left/right · \(Int(model.accuracy * 100))% accurate")
+        addLog("Learned your knock · left/right \(Int(model.accuracy * 100))% distinct")
     }
 
     func finishCalibration() {
