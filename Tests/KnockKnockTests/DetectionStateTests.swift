@@ -174,6 +174,37 @@ struct DetectionStateTests {
         #expect(model.log.last?.text.contains("Set up") == true)
     }
 
+    @Test func leftKnockStillInRhythmIsNotTheFirstRightKnock() {
+        // From the log: 8 left knocks 0.6 s apart, then a 9th left knock
+        // 0.59 s later filled the first right dot by itself.
+        var session = CalibrationSession()
+        for i in 0..<8 { session.add(tap(10 + Double(i) * 0.65)) }
+        #expect(session.step == .right)
+        let last = 10 + 7 * 0.65
+        #expect(session.add(tap(last + 0.59)) == .switchingSides)
+        #expect(session.add(tap(last + 1.3)) == .switchingSides)  // still going: pause restarts
+        #expect(session.right.isEmpty)
+        #expect(session.isPausing(at: last + 2))
+        #expect(session.add(tap(last + 2.6, side: -1)) == .counted)
+        #expect(session.right.count == 1)
+    }
+
+    @Test func teachingIgnoresEchoesOfACountedKnock() {
+        var session = CalibrationSession()
+        session.add(tap(10))
+        #expect(session.add(tap(10.15)) == .tooSoon)
+        session.add(tap(10.9))
+        #expect(session.left.count == 2)
+    }
+
+    @Test func undoAcrossTheSwitchCancelsThePause() {
+        var session = CalibrationSession()
+        for i in 0..<8 { session.add(tap(10 + Double(i))) }
+        session.undo()
+        #expect(session.step == .left && session.left.count == 7)
+        #expect(session.add(tap(17.5)) == .counted)
+    }
+
     @Test func calibrationDiscardsPendingActions() {
         let model = model()
         addDouble(model)

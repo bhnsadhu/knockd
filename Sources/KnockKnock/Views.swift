@@ -550,8 +550,11 @@ struct CalibrationView: View {
         let isLeft = session.step == .left
         let count = isLeft ? session.left.count : session.right.count
         VStack(spacing: 12) {
-            Text(isLeft ? "Knock on the left of the trackpad" : "Now knock on the right")
-                .font(.headline)
+            TimelineView(.periodic(from: .now, by: 0.2)) { context in
+                Text(isLeft ? "Knock on the left of the trackpad"
+                     : session.isPausing(at: context.date.timeIntervalSince1970) ? "Pause…" : "Now knock on the right")
+                    .font(.headline)
+            }
             Text("KnockKnock learns how you knock, so it only answers to you.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

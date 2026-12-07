@@ -22,17 +22,44 @@ struct CalibrationSession {
     var result: SideModel?
     var suggestedThreshold: Double?
 
-    mutating func add(_ tap: Tap) {
+    /// Quiet needed after the left side before right knocks count. Without it,
+    /// a left knock still in rhythm lands as the first right knock.
+    static let switchPause = 1.2
+    /// Knocks closer than this to the last counted one are echoes or rattle;
+    /// teaching asks for about one knock a second.
+    static let minSpacing = 0.3
+
+    private(set) var ignoreUntil = -Double.infinity
+    private var lastCounted: Double?
+
+    enum Outcome: Equatable { case counted, switchingSides, tooSoon, finished }
+
+    /// Whether the user should wait before knocking on the right.
+    func isPausing(at now: Double) -> Bool { step == .right && right.isEmpty && now < ignoreUntil }
+
+    @discardableResult
+    mutating func add(_ tap: Tap) -> Outcome {
+        if step == .done { return .finished }
+        if tap.time < ignoreUntil {
+            ignoreUntil = tap.time + Self.switchPause  // still knocking: wait for real quiet
+            return .switchingSides
+        }
+        if let last = lastCounted, tap.time - last < Self.minSpacing { return .tooSoon }
+        lastCounted = tap.time
         switch step {
         case .left:
             left.append(tap)
-            if left.count >= Self.perSide { step = .right }
+            if left.count >= Self.perSide {
+                step = .right
+                ignoreUntil = tap.time + Self.switchPause
+            }
         case .right:
             right.append(tap)
             if right.count >= Self.perSide { finish() }
         case .done:
             break
         }
+        return .counted
     }
 
     mutating func undo() {
@@ -42,6 +69,7 @@ struct CalibrationSession {
         case .right:
             if right.isEmpty {
                 step = .left
+                ignoreUntil = -.infinity
                 _ = left.popLast()
             } else {
                 _ = right.popLast()
@@ -220,8 +248,15 @@ final class AppModel {
 
         if calibration != nil {
             flushSkipped()
-            KnockLog.knock(tap, guess: guess, skipped: nearInput ? "typing" : nil)
-            if !nearInput { calibration?.add(tap) }
+            if nearInput {
+                KnockLog.knock(tap, guess: guess, skipped: "typing")
+            } else {
+                switch calibration?.add(tap) {
+                case .switchingSides: KnockLog.knock(tap, guess: guess, skipped: "switching sides, wait a moment")
+                case .tooSoon: KnockLog.knock(tap, guess: guess, skipped: "echo of the last knock")
+                default: KnockLog.knock(tap, guess: guess, skipped: nil)
+                }
+            }
             tapPulse += 1
             if calibration?.step == .done { commitCalibration() }
             return
