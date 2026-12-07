@@ -449,7 +449,7 @@ struct CalibrationView: View {
 
     @ViewBuilder
     private func collecting(_ session: CalibrationSession) -> some View {
-        let total = CalibrationSession.prompts.count
+        let total = max(session.total, 1)
         let gotIt = session.feedback == .accepted
         VStack(spacing: 12) {
             ZStack {
@@ -485,10 +485,17 @@ struct CalibrationView: View {
             .accessibilityLabel("\(session.heard.count) of \(session.prompt?.count ?? 0) knocks heard")
 
             Group {
-                if case .wrongCount(let heard, let wanted)? = session.feedback {
+                switch session.feedback {
+                case .wrongCount(let heard, let wanted)?:
                     Text("Heard \(heard) knock\(heard == 1 ? "" : "s"). Knock \(wanted == 2 ? "twice" : "three times"), at your normal pace.")
                         .foregroundStyle(.orange)
-                } else {
+                case .wrongSide(let wanted)?:
+                    Text("That looked like the \(wanted == .left ? "right" : "left") side. Keep every knock on the \(wanted.rawValue).")
+                        .foregroundStyle(.orange)
+                case .redo(let count)?:
+                    Text("\(count == 1 ? "One pattern" : "\(count) patterns") had a knock from the other side. Let’s redo \(count == 1 ? "it" : "them").")
+                        .foregroundStyle(.orange)
+                default:
                     Text("\(session.index) of \(total). It learns how you knock, so it answers to you.")
                         .foregroundStyle(.secondary)
                 }

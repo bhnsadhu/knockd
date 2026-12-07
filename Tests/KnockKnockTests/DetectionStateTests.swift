@@ -198,6 +198,51 @@ struct DetectionStateTests {
         #expect(session.suggestedGap.map { abs($0 - 0.56) < 0.001 } == true) // 0.4 s × 1.4
     }
 
+    /// Knocks a pattern where `sides` says which side each knock really lands on.
+    @discardableResult
+    private func knockMixed(_ session: inout CalibrationSession, _ sides: [Double], at t: Double) -> CalibrationSession.Feedback? {
+        for (i, side) in sides.enumerated() {
+            // A little spread, as real knocks have, so the model isn't degenerate.
+            let wobble = 0.1 * Double(i % 2 == 0 ? 1 : -1)
+            _ = session.add(Tap(time: t + Double(i) * 0.4, magnitude: 0.2,
+                                accelFirst: Vec3(side, wobble, 0), accelPeak: Vec3(side, 0, wobble),
+                                gyroSum: Vec3(wobble, side, 0), gyroPeak: Vec3(0, side, wobble)))
+        }
+        return session.poll(now: t + Double(sides.count - 1) * 0.4 + CalibrationSession.attemptGap + 0.05)
+    }
+
+    @Test func oneLeftOneRightIsRejectedOnceTheSidesAreKnown() {
+        // From the user: "I was knocking one left and one right".
+        var session = CalibrationSession()
+        #expect(knockMixed(&session, [1, 1], at: 10) == .accepted)
+        #expect(knockMixed(&session, [-1, -1], at: 14) == .accepted)
+        #expect(knockMixed(&session, [1, -1, 1], at: 18) == .wrongSide(wanted: .left))
+        #expect(session.index == 2 && session.prompt == CalibrationSession.prompts[2])
+        #expect(knockMixed(&session, [1, 1, 1], at: 22) == .accepted)
+    }
+
+    @Test func finalCheckRedoesPatternsWithAStrayKnock() {
+        // The first pattern can't be checked as it lands (nothing to compare with yet),
+        // so the final check catches it and asks for it again.
+        var session = CalibrationSession()
+        var t = 10.0
+        for (n, prompt) in CalibrationSession.prompts.enumerated() {
+            let side: Double = prompt.side == .left ? 1 : -1
+            var sides = Array(repeating: side, count: prompt.count)
+            if n == 0 { sides[0] = -side }
+            let feedback = knockMixed(&session, sides, at: t)
+            t += 4
+            if n == CalibrationSession.prompts.count - 1 { #expect(feedback == .redo(count: 1)) }
+        }
+        #expect(!session.isDone)
+        #expect(session.prompt == CalibrationSession.prompts[0])
+        #expect(session.total == CalibrationSession.prompts.count)
+        #expect(knockMixed(&session, [1, 1], at: t) == .accepted)
+        #expect(session.isDone)
+        #expect(session.result?.accuracy == 1)
+        #expect(session.left.count == 10 && session.right.count == 10)
+    }
+
     @Test func wrongCountIsRejectedAndThePromptRepeats() {
         var session = CalibrationSession()
         #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))

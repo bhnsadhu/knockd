@@ -24,9 +24,18 @@ struct CalibrationSession: Equatable {
     enum Feedback: Equatable {
         case accepted
         case wrongCount(heard: Int, wanted: Int)
+        /// A knock in the pattern looked like the other side.
+        case wrongSide(wanted: Side)
+        /// The final check found patterns with stray knocks; they're asked again.
+        case redo(count: Int)
     }
 
     enum Outcome: Equatable { case heard, paused, finished }
+
+    struct Attempt: Equatable {
+        let prompt: Prompt
+        let knocks: [Tap]
+    }
 
     static let prompts: [Prompt] = [
         .init(side: .left, count: 2), .init(side: .right, count: 2),
@@ -39,21 +48,30 @@ struct CalibrationSession: Equatable {
     /// After each accepted prompt, knocks are ignored this long (and until they
     /// stop), so the chime, rattle or a knock still in rhythm can't start the next one.
     static let pause = 0.9
+    /// A knock this sure (log-odds) of the other side is a wrong-side knock.
+    static let wrongSideScore = 3.0
+    /// Checking as you go only once the sides already separate this well.
+    static let checkFromAccuracy = 0.75
+    /// Final check rounds before accepting what there is.
+    static let maxRedoRounds = 2
 
-    private(set) var index = 0
-    private(set) var left: [Tap] = []
-    private(set) var right: [Tap] = []
+    private(set) var attempts: [Attempt] = []
+    private(set) var queue: [Prompt] = CalibrationSession.prompts
     /// Knocks heard in the current attempt.
     private(set) var heard: [Tap] = []
     private(set) var feedback: Feedback?
     private(set) var pauseUntil = -Double.infinity
-    private(set) var intervals: [Double] = []
+    private(set) var redoRounds = 0
+    private(set) var isDone = false
     private(set) var result: SideModel?
     private(set) var suggestedThreshold: Double?
     private(set) var suggestedGap: Double?
 
-    var isDone: Bool { index >= Self.prompts.count }
-    var prompt: Prompt? { isDone ? nil : Self.prompts[index] }
+    var left: [Tap] { attempts.filter { $0.prompt.side == .left }.flatMap(\.knocks) }
+    var right: [Tap] { attempts.filter { $0.prompt.side == .right }.flatMap(\.knocks) }
+    var index: Int { attempts.count }
+    var total: Int { attempts.count + queue.count }
+    var prompt: Prompt? { isDone ? nil : queue.first }
 
     mutating func add(_ tap: Tap) -> Outcome {
         if isDone { return .finished }
@@ -61,7 +79,7 @@ struct CalibrationSession: Equatable {
             pauseUntil = tap.time + Self.pause  // still knocking: wait for real quiet
             return .paused
         }
-        feedback = nil
+        if feedback != .accepted { feedback = nil }
         heard.append(tap)
         return .heard
     }
@@ -77,21 +95,61 @@ struct CalibrationSession: Equatable {
         guard let prompt, let last = heard.last, now - last.time > Self.attemptGap else { return nil }
         let knocks = PatternGrouper.deliberateKnocks(heard)
         heard.removeAll()
+        // No pause after a miss: the attempt already ended in quiet, and a quick retry must count.
         guard knocks.count == prompt.count else {
-            // No pause: the attempt already ended in quiet, and a quick retry must count.
             feedback = .wrongCount(heard: knocks.count, wanted: prompt.count)
             return feedback
         }
+        if looksLikeOtherSide(knocks, wanted: prompt.side) {
+            feedback = .wrongSide(wanted: prompt.side)
+            return feedback
+        }
+        attempts.append(Attempt(prompt: prompt, knocks: knocks))
+        queue.removeFirst()
         pauseUntil = now + Self.pause
-        if prompt.side == .left { left += knocks } else { right += knocks }
-        intervals += zip(knocks.dropFirst(), knocks).map { $0.time - $1.time }
         feedback = .accepted
-        index += 1
-        if isDone { finish() }
+        if queue.isEmpty { verify() }
         return feedback
     }
 
+    /// Checks a new pattern against what's been taught so far, once that's
+    /// already good enough to judge by.
+    private func looksLikeOtherSide(_ knocks: [Tap], wanted side: Side) -> Bool {
+        guard let model = SideModel.train(left: left.map(\.features), right: right.map(\.features)),
+              model.accuracy >= Self.checkFromAccuracy else { return false }
+        let sign: Double = side == .left ? 1 : -1
+        return knocks.contains { model.score($0.features) * sign <= -Self.wrongSideScore }
+    }
+
+    /// Final check: each knock is classified by a model taught on every other
+    /// knock. A pattern with a knock on the wrong side is asked again, so the
+    /// model only learns knocks that are really yours on that side.
+    private mutating func verify() {
+        let strays = attempts.indices.filter { a in
+            attempts[a].knocks.indices.contains { k in
+                var others = attempts
+                var held = others[a].knocks
+                let knock = held.remove(at: k)
+                others[a] = Attempt(prompt: others[a].prompt, knocks: held)
+                let l = others.filter { $0.prompt.side == .left }.flatMap(\.knocks).map(\.features)
+                let r = others.filter { $0.prompt.side == .right }.flatMap(\.knocks).map(\.features)
+                guard let model = SideModel.train(left: l, right: r) else { return false }
+                let sign: Double = attempts[a].prompt.side == .left ? 1 : -1
+                return model.score(knock.features) * sign < 0
+            }
+        }
+        guard !strays.isEmpty, redoRounds < Self.maxRedoRounds else {
+            finish()
+            return
+        }
+        redoRounds += 1
+        queue = strays.map { attempts[$0].prompt }
+        attempts = attempts.indices.filter { !strays.contains($0) }.map { attempts[$0] }
+        feedback = .redo(count: strays.count)
+    }
+
     private mutating func finish() {
+        isDone = true
         result = SideModel.train(left: left.map(\.features), right: right.map(\.features))
         let strengths = (left + right).map(\.magnitude).sorted()
         if !strengths.isEmpty {
@@ -99,6 +157,7 @@ struct CalibrationSession: Equatable {
             let soft = strengths[strengths.count / 5]
             suggestedThreshold = min(max(soft * 0.4, Sensitivity.light), Sensitivity.firm)
         }
+        let intervals = attempts.flatMap { a in zip(a.knocks.dropFirst(), a.knocks).map { $0.time - $1.time } }
         if let slowest = intervals.max() {
             // Your slowest gap between knocks, with room to spare.
             suggestedGap = min(max(slowest * 1.4, 0.45), 1.0)
@@ -315,11 +374,16 @@ final class AppModel {
             if session != calibration { calibration = session }
             switch feedback {
             case .accepted?:
-                KnockLog.fired("Teaching \(session.index)/\(CalibrationSession.prompts.count): \(prompt?.title ?? "")")
+                KnockLog.fired("Teaching \(session.index)/\(session.total): \(prompt?.title ?? "")")
                 if config.playSound { NSSound(named: "Tink")?.play() }
                 if session.isDone { commitCalibration() }
+            case .redo(let count)?:
+                KnockLog.ignored("Teaching: \(count) pattern\(count == 1 ? "" : "s") had a knock from the other side, asking again")
+                if config.playSound { NSSound(named: "Tink")?.play() }
             case .wrongCount(let heard, let wanted)?:
                 KnockLog.ignored("Teaching: heard \(heard) knock\(heard == 1 ? "" : "s"), wanted \(wanted)")
+            case .wrongSide(let wanted)?:
+                KnockLog.ignored("Teaching: a knock looked like the other side, wanted \(wanted.rawValue)")
             case nil:
                 break
             }
