@@ -108,18 +108,16 @@ struct MenuView: View {
                 SettingsPage(model: model)
             } else {
                 if model.config.sideModel == nil {
-                    Banner(text: "Teach it your knock first. Takes about a minute.", button: "Start") {
-                        model.startCalibration()
-                    }
-                    .disabled(!model.connected)
+                    WelcomeCard(enabled: model.connected) { model.startCalibration() }
                 } else if let side = model.config.sideModel, side.accuracy < AppModel.minSideConfidence {
-                    Banner(text: "Your left and right knocks look alike, so some won’t run.", button: "Teach again") {
-                        model.startCalibration()
-                    }
+                    Banner(symbol: "hand.raised", text: "Your left and right knocks look alike, so some won’t run.",
+                           button: "Teach Again") { model.startCalibration() }
                     .disabled(!model.connected)
                 }
                 if needsAccessibility {
-                    Banner(text: "Key presses need permission.", button: "Allow…") { model.requestAccessibility() }
+                    Banner(symbol: "lock", text: "Key presses need Accessibility permission.", button: "Allow…") {
+                        model.requestAccessibility()
+                    }
                 }
 
                 TriggersPage(model: model) { editingSlot = $0 }
@@ -141,7 +139,7 @@ struct MenuView: View {
                 }
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
-                    Button("Teach my knock") { model.startCalibration() }.controlSize(.small)
+                    Button("Teach My Knock") { model.startCalibration() }.controlSize(.small)
                 }
                 Button("Quit") { NSApp.terminate(nil) }.controlSize(.small)
             }
@@ -154,19 +152,78 @@ struct MenuView: View {
     }
 }
 
+/// A short inline notice with one action, like the callouts in System Settings.
 struct Banner: View {
+    var symbol = "exclamationmark.triangle"
     let text: String
     let button: String
     let action: () -> Void
 
     var body: some View {
-        HStack {
-            Text(text).font(.caption)
-            Spacer()
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
             Button(button, action: action).controlSize(.small)
         }
-        .padding(8)
-        .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+        .padding(10)
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// First run: one clear step before anything else, like a setup screen.
+struct WelcomeCard: View {
+    let enabled: Bool
+    let start: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "hand.tap")
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text("Teach KnockKnock Your Knock").font(.headline)
+            Text("Knock a few patterns on each side. It learns how you knock, so it answers to you. About a minute.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Get Started", action: start)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!enabled)
+                .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(14)
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// Rows in a rounded inset group with hairline dividers, like a grouped form.
+struct GroupedRows<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    let row: (Item) -> Row
+
+    init(_ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
+        self.items = items
+        self.row = row
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Divider().padding(.leading, 10) }
+                row(item)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+            }
+        }
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -182,14 +239,12 @@ struct TriggersPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(TriggerSlot.allCases) { slot in
-                TriggerRow(slot: slot, action: action(slot), shortcuts: model.shortcutNames,
-                           highlighted: model.flash && model.lastSlot == slot,
-                           running: !model.runningSlots.isEmpty,
-                           editAppCommand: { editAppCommand(slot) }) {
-                    model.test(slot)
-                }
+        GroupedRows(TriggerSlot.allCases) { slot in
+            TriggerRow(slot: slot, action: action(slot), shortcuts: model.shortcutNames,
+                       highlighted: model.flash && model.lastSlot == slot,
+                       running: !model.runningSlots.isEmpty,
+                       editAppCommand: { editAppCommand(slot) }) {
+                model.test(slot)
             }
         }
         .onAppear { model.reloadShortcuts() }
@@ -270,20 +325,17 @@ struct TriggerRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text(slot.title)
                 .foregroundStyle(highlighted ? Color.accentColor : .primary)
                 .lineLimit(1)
                 .fixedSize()
-                .frame(width: 58, alignment: .leading)
-            Toggle("", isOn: isOn)
-                .accessibilityLabel("Enable \(slot.title)")
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
             Spacer(minLength: 0)
             if action.isOn {
                 ActionPicker(action.displayName) {
+                    Button("Try It Now", action: test)
+                        .disabled(running || action.validationError != nil)
+                    Divider()
                     Section("Media") {
                         ForEach(Preset.media) { p in Button(p.title) { choose(p.kind, p.value) } }
                     }
@@ -291,20 +343,22 @@ struct TriggerRow: View {
                         ForEach(Preset.system) { p in Button(p.title) { choose(p.kind, p.value) } }
                     }
                     Divider()
-                    Button("App command…", action: editAppCommand)
+                    Button("App Command…", action: editAppCommand)
                     if !shortcuts.isEmpty {
-                        Menu("My Shortcuts") {
+                        Menu("Shortcuts") {
                             ForEach(shortcuts, id: \.self) { name in Button(name) { choose(.shortcut, name) } }
                         }
                     }
-                    Button("Open an app…") { chooseApp() }
+                    Button("Open an App…") { chooseApp() }
                 }
-                Button(action: test) { Image(systemName: "play.fill") }
-                    .buttonStyle(.borderless)
-                    .disabled(running || action.validationError != nil)
-                    .accessibilityLabel("Test \(slot.title)")
-                    .help("Try it now")
+            } else {
+                Text("Off").foregroundStyle(.secondary)
             }
+            Toggle("", isOn: isOn)
+                .accessibilityLabel(slot.title)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
         }
     }
 }
@@ -346,7 +400,7 @@ struct AppCommandEditor: View {
         if draft.kind == .appKeystroke, !draft.value.isEmpty {
             return AppCommandPreset.forApplication(draft.application).first { $0.keys == draft.value }?.title ?? "Saved command"
         }
-        return "Choose command…"
+        return "Choose Command…"
     }
 
     private var isLoading: Bool {
@@ -381,7 +435,7 @@ struct AppCommandEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(slot.title) · App command").font(.headline)
+            Text("\(slot.title): App Command").font(.headline)
             Text("Choose an app, then pick what a knock should do.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -402,7 +456,7 @@ struct AppCommandEditor: View {
                     Text("Command").font(.caption)
                     ActionPicker(commandTitle) {
                         if !presets.isEmpty {
-                            Section("Common commands") {
+                            Section("Common Commands") {
                                 ForEach(presets) { preset in
                                     Button(preset.title) {
                                         draft.kind = .appKeystroke
@@ -451,9 +505,9 @@ struct AppCommandEditor: View {
                             Button("Allow Accessibility…") { model.requestAccessibility() }
                         }
                         if case .needsOpen = loadState {
-                            Button("Open app to load commands") { reloadCommands(openApp: true) }
+                            Button("Open App") { reloadCommands(openApp: true) }
                         }
-                        Button("Refresh commands") { reloadCommands() }
+                        Button("Refresh") { reloadCommands() }
                     }
                     .controlSize(.small)
                 }
@@ -465,10 +519,11 @@ struct AppCommandEditor: View {
             HStack {
                 Button("Cancel") { finish(nil) }
                 Spacer()
-                Button("Save command") {
+                Button("Save") {
                     draft.enabled = true
                     finish(draft)
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(draft.validationError != nil)
                 .keyboardShortcut(.defaultAction)
             }
@@ -493,37 +548,69 @@ struct SettingsPage: View {
                 set: { model.config.threshold = Sensitivity.threshold(for: $0) })
     }
 
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 2)
+            VStack(alignment: .leading, spacing: 0) { content() }
+                .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Detection & feedback").font(.headline)
-            LiveMeter(model: model)
-            VStack(alignment: .leading, spacing: 4) {
-                Slider(value: sensitivity) { Text("Sensitivity") }
-                HStack {
-                    Text("Firmer knocks")
-                    Spacer()
-                    Text("Lighter knocks")
+        VStack(alignment: .leading, spacing: 14) {
+            section("Detection") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Knock strength, live").font(.caption).foregroundStyle(.secondary)
+                    LiveMeter(model: model)
+                    Slider(value: sensitivity) { Text("Sensitivity") }
+                    HStack {
+                        Text("Firmer knocks")
+                        Spacer()
+                        Text("Lighter knocks")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .padding(10)
+                Divider().padding(.leading, 10)
+                switchRow("Ignore knocks while typing or clicking", isOn: $model.config.suppressWhileTyping)
             }
-            Toggle("Ignore knocks near typing and clicks", isOn: $model.config.suppressWhileTyping)
             if model.config.suppressWhileTyping && !model.accessibilityTrusted {
-                Banner(text: "Typing detection needs permission.", button: "Allow…") { model.requestAccessibility() }
+                Banner(symbol: "lock", text: "Noticing typing needs Accessibility permission.", button: "Allow…") {
+                    model.requestAccessibility()
+                }
             }
-            Toggle("Play a sound when a trigger runs", isOn: $model.config.playSound)
-            Toggle("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
-            Divider()
+            section("General") {
+                switchRow("Play a sound when a trigger runs", isOn: $model.config.playSound)
+                Divider().padding(.leading, 10)
+                switchRow("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
+            }
             HStack {
                 Button(model.loadingShortcuts ? "Refreshing…" : "Refresh Shortcuts") { model.reloadShortcuts() }
                     .disabled(model.loadingShortcuts)
-                Button("Open knock log") { NSWorkspace.shared.open(KnockLog.url) }
+                Spacer()
+                Button("Open Knock Log") { NSWorkspace.shared.open(KnockLog.url) }
             }
             .controlSize(.small)
             if let last = model.lastPattern {
                 Text("Last: \(last)").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .toggleStyle(.checkbox)
     }
 }
 
@@ -561,6 +648,8 @@ struct CalibrationView: View {
             }
             .frame(width: 84, height: 84)
             .animation(.snappy(duration: 0.3), value: session.index)
+            .accessibilityElement()
+            .accessibilityLabel("Step \(min(session.index + 1, total)) of \(total)")
 
             Text(gotIt ? "Got it" : session.prompt?.title ?? "")
                 .font(.headline)
@@ -574,6 +663,8 @@ struct CalibrationView: View {
             }
             .opacity(gotIt ? 0 : 1)
             .animation(.snappy(duration: 0.15), value: session.heard.count)
+            .accessibilityElement()
+            .accessibilityLabel("\(session.heard.count) of \(session.prompt?.count ?? 0) knocks heard")
 
             Group {
                 if case .wrongCount(let heard, let wanted)? = session.feedback {
@@ -595,26 +686,35 @@ struct CalibrationView: View {
 
     @ViewBuilder
     private func result(_ session: CalibrationSession) -> some View {
-        VStack(spacing: 10) {
-            if let side = session.result {
-                Label("Learned your knock", systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.green)
-                Text(side.accuracy >= AppModel.minSideConfidence
-                     ? "Your left and right knocks look clearly different."
+        let distinct = (session.result?.accuracy ?? 0) >= AppModel.minSideConfidence
+        VStack(spacing: 12) {
+            ZStack {
+                Circle().stroke(distinct ? Color.green : Color.orange, lineWidth: 6)
+                Image(systemName: distinct ? "checkmark" : "exclamationmark")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(distinct ? Color.green : Color.orange)
+            }
+            .frame(width: 84, height: 84)
+            .accessibilityHidden(true)
+            if session.result != nil {
+                Text(distinct ? "Learned Your Knock" : "Almost There").font(.headline)
+                Text(distinct
+                     ? "Your left and right knocks look clearly different. Knock away."
                      : "Your left and right knocks look alike, so some won’t run. Knock nearer the outer edges and try again.")
                     .font(.callout)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Not enough knocks to tell the sides apart.")
+                Text("Not enough knocks to tell the sides apart.").font(.headline)
             }
             HStack {
-                Button("Try again") { model.startCalibration() }
+                Button("Try Again") { model.startCalibration() }
                 Button("Done") { model.finishCalibration() }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
+            .controlSize(.small)
         }
     }
 }
