@@ -123,19 +123,36 @@ struct Preset: Identifiable {
     }
 }
 
+/// Knock two to four times on one side of the trackpad. Only the side
+/// matters, so a missed or extra knock can't run a different trigger.
 enum TriggerSlot: String, Codable, CaseIterable, Identifiable {
-    case left2, left3, right2, right3
+    case left, right
 
     var id: String { rawValue }
-    var side: Side { self == .left2 || self == .left3 ? .left : .right }
-    var count: Int { self == .left2 || self == .right2 ? 2 : 3 }
-    var title: String { "\(side == .left ? "Left" : "Right") ×\(count)" }
+    var side: Side { self == .left ? .left : .right }
+    var title: String { self == .left ? "Knock left" : "Knock right" }
 
     /// What a fresh switch-on picks, so it works straight away.
-    var defaultPreset: Preset { count == 2 ? Preset.media[0] : Preset.media[1] }
+    var defaultPreset: Preset { self == .left ? Preset.media[0] : Preset.media[1] }
 
-    static func slot(side: Side, count: Int) -> TriggerSlot? {
-        allCases.first { $0.side == side && $0.count == count }
+    /// How many knocks make a trigger. A third is often the hand coming to
+    /// rest; five or more is drumming or typing, not a knock.
+    static let knockCounts = 2...4
+
+    static func slot(side: Side) -> TriggerSlot? {
+        allCases.first { $0.side == side }
+    }
+
+    /// Settings from when ×2 and ×3 were separate triggers: each side keeps
+    /// its ×2 action if it was on, else its ×3 action.
+    static func migrated(_ triggers: [String: TriggerAction]) -> [String: TriggerAction] {
+        var result = triggers.filter { TriggerSlot(rawValue: $0.key) != nil }
+        for (slot, old) in [(TriggerSlot.left, ["left2", "left3"]), (.right, ["right2", "right3"])]
+        where result[slot.rawValue] == nil {
+            let actions = old.compactMap { triggers[$0] }
+            if let pick = actions.first(where: \.isOn) ?? actions.first { result[slot.rawValue] = pick }
+        }
+        return result
     }
 }
 
@@ -160,8 +177,6 @@ struct AppConfig: Codable, Equatable {
     /// Open at login is turned on once, on first launch. If it's later removed
     /// in System Settings, it stays removed.
     var loginItemSetUp = false
-    /// How bursts become knock counts for this person, learned in teaching.
-    var countRule: CountRule?
     /// How hard this person knocks: the median taught knock, in g.
     var knockStrength: Double?
 
@@ -181,14 +196,12 @@ struct AppConfig: Codable, Equatable {
         maxGap = maxGap.isFinite ? min(max(maxGap, 0.2), 1.2) : d.maxGap
         suppressWhileTyping = try c.decodeIfPresent(Bool.self, forKey: .suppressWhileTyping) ?? d.suppressWhileTyping
         playSound = try c.decodeIfPresent(Bool.self, forKey: .playSound) ?? d.playSound
-        triggers = try c.decodeIfPresent([String: TriggerAction].self, forKey: .triggers) ?? d.triggers
+        triggers = TriggerSlot.migrated(try c.decodeIfPresent([String: TriggerAction].self, forKey: .triggers) ?? d.triggers)
         sideModel = try? c.decodeIfPresent(SideModel.self, forKey: .sideModel)
         if sideModel?.isValid == false { sideModel = nil }
         calibrationLeft = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationLeft)
         calibrationRight = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationRight)
         loginItemSetUp = try c.decodeIfPresent(Bool.self, forKey: .loginItemSetUp) ?? d.loginItemSetUp
-        countRule = try? c.decodeIfPresent(CountRule.self, forKey: .countRule)
-        if countRule?.isValid == false { countRule = nil }
         knockStrength = try? c.decodeIfPresent(Double.self, forKey: .knockStrength)
         if let k = knockStrength, !(k.isFinite && k > 0) { knockStrength = nil }
     }

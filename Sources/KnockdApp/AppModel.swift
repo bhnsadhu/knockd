@@ -12,13 +12,13 @@ struct LogEntry: Identifiable {
 
 /// Guided setup, one prompt at a time, like Touch ID: "Knock twice on the
 /// left", each knock lights a dot, a check and a short pause, then the next
-/// prompt. It learns from real ×2 and ×3 patterns, so follow-up knocks and
-/// the user's own rhythm are part of what it learns.
+/// prompt. It learns from real double knocks, so follow-up knocks and the
+/// user's own rhythm are part of what it learns.
 struct CalibrationSession: Equatable {
     struct Prompt: Equatable {
         let side: Side
         let count: Int
-        var title: String { "Knock \(count == 2 ? "twice" : "three times") on the \(side.rawValue)" }
+        var title: String { "Knock twice on the \(side.rawValue)" }
     }
 
     enum Feedback: Equatable {
@@ -34,17 +34,11 @@ struct CalibrationSession: Equatable {
 
     struct Attempt: Equatable {
         let prompt: Prompt
-        /// Every hit heard, rattle included, so the counting rule can be re-chosen.
-        let hits: [Tap]
-        var knocks: [Tap]
+        let knocks: [Tap]
     }
 
-    static let prompts: [Prompt] = [
-        .init(side: .left, count: 2), .init(side: .right, count: 2),
-        .init(side: .left, count: 3), .init(side: .right, count: 3),
-        .init(side: .left, count: 2), .init(side: .right, count: 2),
-        .init(side: .left, count: 3), .init(side: .right, count: 3),
-    ]
+    /// Five doubles a side, alternating, so neither side is taught all at once.
+    static let prompts: [Prompt] = (0..<10).map { .init(side: $0 % 2 == 0 ? .left : .right, count: 2) }
     /// Quiet that ends an attempt. Generous, since the user's rhythm isn't known
     /// yet; some people leave over a second between knocks.
     static let attemptGap = 1.2
@@ -71,8 +65,6 @@ struct CalibrationSession: Equatable {
     private(set) var suggestedGap: Double?
     /// The median taught knock, in g.
     private(set) var knockStrength: Double?
-    /// How this person's bursts become knock counts, chosen from their attempts.
-    private(set) var countRule = CountRule.standard
 
     var left: [Tap] { attempts.filter { $0.prompt.side == .left }.flatMap(\.knocks) }
     var right: [Tap] { attempts.filter { $0.prompt.side == .right }.flatMap(\.knocks) }
@@ -100,20 +92,22 @@ struct CalibrationSession: Equatable {
     mutating func poll(now: Double) -> Feedback? {
         if feedback == .accepted, now >= pauseUntil { feedback = nil }
         guard let prompt, let last = heard.last, now - last.time > Self.attemptGap else { return nil }
-        let hits = heard
+        let counted = CountRule.standard.knocks(heard)
         heard.removeAll()
-        // Rattle and a soft real knock look alike, so accept the pattern if any
-        // candidate rule reads it as the asked count; the best rule is chosen later.
-        // No pause after a miss: the attempt already ended in quiet, and a quick retry must count.
-        guard let knocks = Self.knocks(in: hits, count: prompt.count, preferring: countRule) else {
-            feedback = .wrongCount(heard: countRule.knocks(hits).count, wanted: prompt.count)
+        // Any count a trigger takes is fine; a third hit is often the hand
+        // coming to rest. No pause after a miss: the attempt already ended in
+        // quiet, and a quick retry must count.
+        guard TriggerSlot.knockCounts.contains(counted.count) else {
+            feedback = .wrongCount(heard: counted.count, wanted: prompt.count)
             return feedback
         }
+        // Learn from the asked knocks only; later hits carry the rocking of the first ones.
+        let knocks = Array(counted.prefix(prompt.count))
         if looksLikeOtherSide(knocks, wanted: prompt.side) {
             feedback = .wrongSide(wanted: prompt.side)
             return feedback
         }
-        attempts.append(Attempt(prompt: prompt, hits: hits, knocks: knocks))
+        attempts.append(Attempt(prompt: prompt, knocks: knocks))
         queue.removeFirst()
         pauseUntil = now + Self.pause
         feedback = .accepted
@@ -136,42 +130,18 @@ struct CalibrationSession: Equatable {
         return knocks.contains { model.score($0.features) * sign <= -bar }
     }
 
-    /// The knocks in `hits` under the first rule that counts `count` of them,
-    /// trying `preferred` first.
-    private static func knocks(in hits: [Tap], count: Int, preferring preferred: CountRule) -> [Tap]? {
-        for rule in [preferred] + CountRule.candidates {
-            let knocks = rule.knocks(hits)
-            if knocks.count == count { return knocks }
-        }
-        // The hand coming to rest can land after the last knock at over half
-        // its strength. Extra hits after the asked count, each softer than
-        // every knock before them, are that, not a miscount.
-        let knocks = preferred.knocks(hits)
-        if knocks.count > count,
-           let softestKnock = knocks.prefix(count).map(\.magnitude).min(),
-           knocks.dropFirst(count).allSatisfy({ $0.magnitude < softestKnock }) {
-            return Array(knocks.prefix(count))
-        }
-        return nil
-    }
-
-    /// Final check. First picks the counting rule that reads the most of this
-    /// person's patterns right. Then each knock is classified by a model taught
-    /// on every other knock; a pattern with a knock on the wrong side is asked
-    /// again, so the model only learns knocks that are really yours on that side.
+    /// Final check. Each knock is classified by a model taught on every other
+    /// knock; a pattern with a knock on the wrong side is asked again, so the
+    /// model only learns knocks that are really yours on that side.
     private mutating func verify() {
-        countRule = CountRule.best(for: attempts.map { ($0.hits, $0.prompt.count) })
-        for i in attempts.indices {
-            if let knocks = Self.knocks(in: attempts[i].hits, count: attempts[i].prompt.count, preferring: countRule) {
-                attempts[i].knocks = knocks
-            }
-        }
         let strays = attempts.indices.filter { a in
             attempts[a].knocks.indices.contains { k in
-                var others = attempts
-                let knock = others[a].knocks.remove(at: k)
-                let l = others.filter { $0.prompt.side == .left }.flatMap(\.knocks).map(\.features)
-                let r = others.filter { $0.prompt.side == .right }.flatMap(\.knocks).map(\.features)
+                let knock = attempts[a].knocks[k]
+                let others = attempts.indices.flatMap { i in
+                    attempts[i].knocks.indices.filter { i != a || $0 != k }.map { (attempts[i].prompt.side, attempts[i].knocks[$0]) }
+                }
+                let l = others.filter { $0.0 == .left }.map(\.1.features)
+                let r = others.filter { $0.0 == .right }.map(\.1.features)
                 guard let model = SideModel.train(left: l, right: r) else { return false }
                 let sign: Double = attempts[a].prompt.side == .left ? 1 : -1
                 return model.score(knock.features) * sign < 0
@@ -215,7 +185,6 @@ final class AppModel {
             saveConfiguration(config)
             grouper.reset()
             grouper.maxGap = config.maxGap
-            grouper.rule = config.countRule ?? .standard
             if config.threshold != oldValue.threshold { pushConfig() }
         }
     }
@@ -256,7 +225,8 @@ final class AppModel {
 
     @ObservationIgnored private let saveConfiguration: (AppConfig) -> Void
     @ObservationIgnored private let runAction: (TriggerAction, @escaping (String?) -> Void) -> Void
-    @ObservationIgnored private var grouper = PatternGrouper()
+    @ObservationIgnored private var grouper = PatternGrouper(minCount: TriggerSlot.knockCounts.lowerBound,
+                                                             maxCount: TriggerSlot.knockCounts.upperBound)
     @ObservationIgnored private var recentInput: [Double] = []
     /// Knocks before this time are ignored: the action's own sound and the
     /// user's follow-through shake the chassis right after a trigger fires.
@@ -291,14 +261,13 @@ final class AppModel {
         self.runAction = runAction
         var loaded = config
         if let left = loaded.calibrationLeft, let right = loaded.calibrationRight,
-           let retrained = SideModel.train(left: left, right: right), retrained != loaded.sideModel {
+           let retrained = Self.sideModel(left: left, right: right), retrained != loaded.sideModel {
             // Pick up classifier improvements without recalibrating.
             loaded.sideModel = retrained
             saveConfiguration(loaded)
         }
         self.config = loaded
         grouper.maxGap = loaded.maxGap
-        grouper.rule = loaded.countRule ?? .standard
 
         guard startServices else { return }
 
@@ -476,7 +445,7 @@ final class AppModel {
         guard let count = grouper.lastRejectedCount else { return }
         KnockLog.ignored(count == 1
             ? "single knock: no second knock in time" + droppedNote
-            : "\(count) knocks in a row: only ×2 and ×3 are triggers" + droppedNote)
+            : "\(count) knocks in a row: knock 2 to 4 times" + droppedNote)
         grouper.clearRejected()
     }
 
@@ -484,18 +453,18 @@ final class AppModel {
         guard canListen else { return }
         // A keyboard/click event can arrive after its vibration was detected.
         guard !config.suppressWhileTyping || !pattern.taps.contains(where: { isNearInput($0.time) }) else {
-            KnockLog.ignored("×\(pattern.count): typing or using the trackpad at the same time")
+            KnockLog.ignored("\(pattern.count) knocks: typing or using the trackpad at the same time")
             return
         }
         if let first = pattern.taps.first, first.time - lastMoved < Self.settleAfterMoving {
-            KnockLog.ignored("×\(pattern.count): the Mac had just moved")
+            KnockLog.ignored("\(pattern.count) knocks: the Mac had just moved")
             return
         }
         let usual = config.usualKnock
         let strengths = pattern.taps.map(\.magnitude)
         guard let peak = strengths.max(), let softest = strengths.min(),
               peak >= usual * Self.minPeakShare, softest >= usual * Self.minKnockShare else {
-            KnockLog.ignored(String(format: "×%d: too soft for a knock (%@ g; yours are about %.2f g)", pattern.count,
+            KnockLog.ignored(String(format: "%d knocks: too soft for a knock (%@ g; yours are about %.2f g)", pattern.count,
                                     strengths.map { String(format: "%.3f", $0) }.joined(separator: ", "), usual))
             return
         }
@@ -512,17 +481,17 @@ final class AppModel {
         // side mustn't outvote a bump on the other.
         let eachKnock = pattern.taps.map { sideModel.classify([$0]) }
         guard eachKnock.allSatisfy({ $0.side == side }) else {
-            KnockLog.ignored("×\(pattern.count): knocks on both sides ("
+            KnockLog.ignored("\(pattern.count) knocks: on both sides ("
                 + eachKnock.map { "\($0.side.rawValue) \(Int($0.confidence * 100))%" }.joined(separator: ", ") + ")"
                 + droppedNote)
             return
         }
         guard confidence >= Self.minSideConfidence else {
-            KnockLog.ignored("×\(pattern.count): not sure which side (\(side.rawValue) \(Int(confidence * 100))%)" + droppedNote)
-            addLog("Knock ×\(pattern.count): not sure which side. Try again.")
+            KnockLog.ignored("\(pattern.count) knocks: not sure which side (\(side.rawValue) \(Int(confidence * 100))%)" + droppedNote)
+            addLog("Not sure which side. Try again.")
             return
         }
-        guard let slot = resolveSlot(side: side, count: pattern.count) else { return }
+        guard let slot = TriggerSlot.slot(side: side) else { return }
         let action = config.action(for: slot)
         lastSlot = slot
         let sideNote = side == .unknown ? "side unknown" : "\(side.rawValue) \(Int(confidence * 100))%"
@@ -537,10 +506,6 @@ final class AppModel {
         flashIcon()
         if config.playSound { NSSound(named: "Tink")?.play() }
         run(action, for: slot)
-    }
-
-    private func resolveSlot(side: Side, count: Int) -> TriggerSlot? {
-        TriggerSlot.slot(side: side, count: count)
     }
 
     private func pushConfig() {
@@ -656,16 +621,23 @@ final class AppModel {
         guard let session = calibration, let model = session.result else { return }
         var updated = config
         updated.sideModel = model
-        updated.calibrationLeft = session.left.map(\.features)
-        updated.calibrationRight = session.right.map(\.features)
+        updated.calibrationLeft = session.left.map { $0.features + $0.traceFeatures }
+        updated.calibrationRight = session.right.map { $0.features + $0.traceFeatures }
         if let t = session.suggestedThreshold { updated.threshold = t }
         if let gap = session.suggestedGap { updated.maxGap = gap }
-        updated.countRule = session.countRule
         updated.knockStrength = session.knockStrength
         config = updated
         KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, usual knock %.2f g, knocks up to %.2f s apart",
                               Int(model.accuracy * 100), updated.usualKnock, updated.maxGap))
         addLog("Learned your knock · left/right \(Int(model.accuracy * 100))% distinct")
+    }
+
+    /// The side model from saved teaching. Each saved knock starts with its
+    /// `Tap.features`; any trace features after them are kept for trying
+    /// better models later, and not used yet.
+    static func sideModel(left: [[Double]], right: [[Double]]) -> SideModel? {
+        SideModel.train(left: left.map { Array($0.prefix(Tap.featureCount)) },
+                        right: right.map { Array($0.prefix(Tap.featureCount)) })
     }
 
     func finishCalibration() {

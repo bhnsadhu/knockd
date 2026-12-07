@@ -9,7 +9,7 @@ import Foundation
 /// twice. Detection pauses while the Mac is being rotated or carried.
 public final class TapDetector {
     /// Increment when detector behavior changes so the app can recognize an outdated service.
-    public static let revision = 4
+    public static let revision = 5
 
     public struct Settings: Sendable {
         /// Minimum knock strength, in g.
@@ -72,6 +72,10 @@ public final class TapDetector {
     private var refractoryUntil = -Double.infinity
     private var movingUntil = -Double.infinity
     private var rockingUntil = -Double.infinity
+    private var accelTrace = TraceBins()
+    private var gyroTrace = TraceBins()
+    /// A knock is reported once its trace is complete.
+    private var captureLength: Double { max(settings.window, Tap.traceBins.last ?? 0) }
     private var lastKnock: (start: Double, magnitude: Double)?
     private var followUpFrom = Double.infinity
     private var followUpUntil = -Double.infinity
@@ -100,11 +104,15 @@ public final class TapDetector {
         if isMoving { movingUntil = t + 0.5 }
 
         if var tap = current {
-            tap.gyroSum += gyroHP
-            if gyroHP.magnitude > gyroPeakMagnitude {
-                gyroPeakMagnitude = gyroHP.magnitude
-                tap.gyroPeak = gyroHP
+            let age = t - tapStart
+            if age < settings.window {
+                tap.gyroSum += gyroHP
+                if gyroHP.magnitude > gyroPeakMagnitude {
+                    gyroPeakMagnitude = gyroHP.magnitude
+                    tap.gyroPeak = gyroHP
+                }
             }
+            gyroTrace.add(gyroHP, at: age)
             current = tap
         }
     }
@@ -128,13 +136,16 @@ public final class TapDetector {
         vibrationEnvelope = max(m, previousEnvelope)
 
         if var tap = current {
-            if m > tap.magnitude {
+            let age = t - tapStart
+            if age < settings.window && m > tap.magnitude {
                 tap.magnitude = m
                 tap.accelPeak = hp
             }
+            accelTrace.add(hp, at: age)
             current = tap
-            if t - tapStart >= settings.window {
+            if age >= captureLength {
                 current = nil
+                tap.trace = accelTrace.means + gyroTrace.means
                 refractoryUntil = tapStart + settings.refractory
                 if let last = lastKnock, tapStart - last.start < settings.ringingWindow,
                    tap.magnitude < last.magnitude * settings.ringingRatio {
@@ -166,6 +177,10 @@ public final class TapDetector {
             quietSince = nil
             tapStart = t
             rockingUntil = t + settings.knockRockingHold
+            accelTrace = TraceBins()
+            gyroTrace = TraceBins()
+            accelTrace.add(hp, at: 0)
+            gyroTrace.add(gyroHP, at: 0)
             gyroPeakMagnitude = gyroHP.magnitude
             current = Tap(time: t, magnitude: m, accelFirst: hp, accelPeak: hp, gyroSum: gyroHP, gyroPeak: gyroHP)
             return nil
@@ -175,5 +190,22 @@ public final class TapDetector {
             noise += (min(m, noise * 4) - noise) * (dt / (1.0 + dt))
         }
         return nil
+    }
+}
+
+/// Mean of a 3-axis signal in each of `Tap.traceBins`' time slices.
+struct TraceBins {
+    private var sums = [Vec3](repeating: .zero, count: Tap.traceBins.count - 1)
+    private var counts = [Int](repeating: 0, count: Tap.traceBins.count - 1)
+
+    mutating func add(_ v: Vec3, at age: Double) {
+        guard age >= 0, let i = Tap.traceBins.dropLast().lastIndex(where: { $0 <= age }),
+              age < Tap.traceBins[i + 1] else { return }
+        sums[i] += v
+        counts[i] += 1
+    }
+
+    var means: [Double] {
+        zip(sums, counts).flatMap { sum, n in n == 0 ? [0, 0, 0] : (sum / Double(n)).array }
     }
 }

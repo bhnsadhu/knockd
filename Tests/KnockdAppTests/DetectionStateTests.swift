@@ -7,8 +7,8 @@ import KnockCore
 struct DetectionStateTests {
     @Test func overlappingActionsCannotLaunchCompetingApps() {
         var config = AppConfig()
-        config.triggers[TriggerSlot.left2.rawValue] = TriggerAction(kind: .open, value: "/Applications/First.app")
-        config.triggers[TriggerSlot.right2.rawValue] = TriggerAction(kind: .open, value: "/Applications/Second.app")
+        config.triggers[TriggerSlot.left.rawValue] = TriggerAction(kind: .open, value: "/Applications/First.app")
+        config.triggers[TriggerSlot.right.rawValue] = TriggerAction(kind: .open, value: "/Applications/Second.app")
         var actions: [TriggerAction] = []
         var complete: ((String?) -> Void)?
         let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in }, runAction: {
@@ -16,22 +16,22 @@ struct DetectionStateTests {
             complete = $1
         })
 
-        model.test(.left2)
-        model.test(.left2)
-        model.test(.right2)
+        model.test(.left)
+        model.test(.left)
+        model.test(.right)
         #expect(actions.count == 1)
-        #expect(model.runningSlots == [.left2])
+        #expect(model.runningSlots == [.left])
 
         complete?(nil)
         #expect(model.runningSlots.isEmpty)
         #expect(actions.count == 1) // Ignored actions are not queued to open later.
-        model.test(.right2)
+        model.test(.right)
         #expect(actions.count == 2)
-        #expect(model.runningSlots == [.right2])
+        #expect(model.runningSlots == [.right])
 
         complete?("The app closed.")
         #expect(model.runningSlots.isEmpty)
-        model.test(.right2)
+        model.test(.right)
         #expect(actions.count == 3)
     }
 
@@ -64,7 +64,7 @@ struct DetectionStateTests {
         let model = model()
         addDouble(model)
         model.tick(now: 11)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func outdatedServiceCannotClaimToBeListeningOrFireActions() {
@@ -81,7 +81,7 @@ struct DetectionStateTests {
         #expect(!model.serviceNeedsUpdate)
         addDouble(model, start: 12)
         model.tick(now: 13)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func commandPickerDiscardsKnocksAndResumesAfterClosing() {
@@ -99,7 +99,7 @@ struct DetectionStateTests {
 
         addDouble(model, start: 14)
         model.tick(now: 15)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
         #expect(model.config.enabled) // Temporary suppression never changes the saved setting.
     }
 
@@ -113,7 +113,7 @@ struct DetectionStateTests {
         #expect(model.lastSlot == nil)
         addDouble(model, start: 12)
         model.tick(now: 13)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func pauseDiscardsPendingPatternEvenAfterResume() {
@@ -125,7 +125,7 @@ struct DetectionStateTests {
         #expect(model.lastSlot == nil)
         addDouble(model, start: 12)
         model.tick(now: 13)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func disconnectDiscardsPendingPattern() {
@@ -161,7 +161,7 @@ struct DetectionStateTests {
         #expect(model.lastSlot == nil)
         addDouble(model, start: 23)       // settled: knocks work again
         model.tick(now: 24)
-        #expect(model.lastSlot == .left2)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func lateKeyboardEventCancelsVibrationPattern() {
@@ -235,7 +235,7 @@ struct DetectionStateTests {
         #expect(knockMixed(&session, [-1, -1], at: 14) == .accepted)
         #expect(knockMixed(&session, [1, -1, 1], at: 18) == .wrongSide(wanted: .left))
         #expect(session.index == 2 && session.prompt == CalibrationSession.prompts[2])
-        #expect(knockMixed(&session, [1, 1, 1], at: 22) == .accepted)
+        #expect(knockMixed(&session, [1, 1], at: 22) == .accepted)
     }
 
     @Test func finalCheckRedoesPatternsWithAStrayKnock() {
@@ -293,17 +293,18 @@ struct DetectionStateTests {
 
     @Test func wrongCountIsRejectedAndThePromptRepeats() {
         var session = CalibrationSession()
-        #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))
+        #expect(knock(&session, 1, at: 10) == .wrongCount(heard: 1, wanted: 2))
+        #expect(knock(&session, 5, at: 14) == .wrongCount(heard: 5, wanted: 2))   // drumming, not a knock
         #expect(session.index == 0 && session.left.isEmpty)
-        #expect(knock(&session, 2, at: 14) == .accepted)
-        #expect(session.index == 1)
+        #expect(knock(&session, 3, at: 20) == .accepted)                           // any trigger count is fine
+        #expect(session.index == 1 && session.left.count == 2)
     }
 
     @Test func quickRetryAfterAWrongCountIsHeard() {
-        // From the log: after "heard 2, wanted 3" the retry knocks were skipped.
+        // From the log: after a miss, the retry knocks were skipped.
         var session = CalibrationSession()
-        #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))  // closes at 11.75
-        #expect(session.add(tap(11.9)) == .heard)
+        #expect(knock(&session, 1, at: 10) == .wrongCount(heard: 1, wanted: 2))  // closes at 11.25
+        #expect(session.add(tap(11.4)) == .heard)
     }
 
     @Test func rattleRightAfterAKnockDoesNotMakeATripleIntoFour() {
@@ -342,7 +343,6 @@ struct DetectionStateTests {
         #expect(model.calibration?.isDone == true)
         #expect(model.config.calibrationLeft?.count == 10)
         #expect(abs(model.config.maxGap - 0.7) < 0.001)   // 0.5 s × 1.4
-        #expect(model.config.countRule == .standard)       // even knocks: the standard rule fits
         #expect(model.config.knockStrength == 0.2)
     }
 
@@ -362,8 +362,8 @@ struct DetectionStateTests {
         config.playSound = false
         config.sideModel = SideModel.train(left: Array(repeating: tap(0).features, count: 4),
                                            right: Array(repeating: tap(0, side: -1).features, count: 4))
-        config.triggers[TriggerSlot.left2.rawValue] = TriggerAction(kind: .open, value: "/Applications/Claude.app")
-        config.triggers[TriggerSlot.left3.rawValue] = TriggerAction(kind: .open, value: "/Applications/Granola.app")
+        config.triggers[TriggerSlot.left.rawValue] = TriggerAction(kind: .open, value: "/Applications/Claude.app")
+        config.triggers[TriggerSlot.right.rawValue] = TriggerAction(kind: .open, value: "/Applications/Granola.app")
         var actions: [TriggerAction] = []
         var complete: ((String?) -> Void)?
         let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in }, runAction: {

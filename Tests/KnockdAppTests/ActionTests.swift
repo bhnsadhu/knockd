@@ -48,11 +48,20 @@ struct ActionTests {
         #expect(config.maxGap == 1.2)
     }
 
+    @Test func fourTriggersBecomeTwoKeepingWhatWasOn() throws {
+        let json = #"{"triggers":{"left2":{"kind":"open","value":"A","enabled":false},"left3":{"kind":"open","value":"B"},"#
+            + #""right2":{"kind":"open","value":"C"},"right3":{"kind":"open","value":"D"}}}"#
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(config.action(for: .left).value == "B")    // ×2 was off, so ×3's action
+        #expect(config.action(for: .right).value == "C")
+        #expect(Set(config.triggers.keys) == ["left", "right"])
+    }
+
     @Test func corruptCalibrationDoesNotDiscardTriggers() throws {
         let json = #"{"sideModel":{"meanLeft":[1,2],"meanRight":[1],"variance":[1],"accuracy":1,"samples":16},"triggers":{"left2":{"kind":"open","value":"Safari"}}}"#
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
         #expect(config.sideModel == nil)
-        #expect(config.action(for: .left2).value == "Safari")
+        #expect(config.action(for: .left).value == "Safari")   // ×2 settings move to the side
     }
 
     @Test func feedbackEmailStartsBlank() throws {

@@ -78,33 +78,12 @@ final class KnockCoreTests: XCTestCase {
     }
 
     func testSlowSoftLastKnockStillCounts() {
-        // From the log, "Left ×3": 0.242, 0.217, then 0.103 g 0.93 s later was read as ×2.
-        let hits = burst([(0, 0.242), (0.37, 0.217), (1.30, 0.103)])
-        XCTAssertTrue(CountRule.candidates.allSatisfy { $0.knocks(hits).count == 3 })
+        // From the log: 0.242, 0.217, then 0.103 g 0.93 s later is a slow knock, not the hand.
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.242), (0.37, 0.217), (1.30, 0.103)])).count, 3)
     }
 
-    func testFourEvenKnocksStayFourUnderEveryRule() {
-        // Asked for three, knocked four of even strength: no rule may turn that into a match.
-        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])
-        XCTAssertTrue(CountRule.candidates.allSatisfy { $0.knocks(hits).count == 4 })
-    }
-
-    func testAHandThatLandsHardCanBeLearned() {
-        // "Knock three times", heard 0.195, 0.157, 0.235, then 0.142 g as the hand
-        // came to rest, at 60% of the last knock. Teaching can pick a rule for that.
-        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.142)])
-        XCTAssertEqual(CountRule.standard.knocks(hits).count, 4)
-        XCTAssertEqual(CountRule.best(for: [(taps: hits, count: 3)]).knocks(hits).count, 3)
-    }
-
-    func testBestRuleFitsTheWayThisPersonKnocks() {
-        // A fast knocker: triples 0.15 s apart, which the standard rule reads as fewer.
-        let fast = (0..<4).map { i in (burst([(0, 0.2), (0.15, 0.18), (0.3, 0.19)].map { ($0.0 + Double(i) * 5, $0.1) }), 3) }
-        let rule = CountRule.best(for: fast.map { (taps: $0.0, count: $0.1) })
-        XCTAssertLessThan(rule.refractory, 0.15)
-        XCTAssertTrue(fast.allSatisfy { rule.knocks($0.0).count == 3 })
-        // With nothing to learn from, the standard rule wins ties.
-        XCTAssertEqual(CountRule.best(for: []), .standard)
+    func testFourEvenKnocksStayFour() {
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])).count, 4)
     }
 
     // MARK: Detector
@@ -216,6 +195,26 @@ final class KnockCoreTests: XCTestCase {
         let now = detectRockingDouble(hold: nil)
         XCTAssertFalse(now.wasMoving)
         XCTAssertEqual(now.taps, 2)
+    }
+
+    func testKnockCarriesAn80msTraceWithoutChangingItsFeatures() {
+        // Rotation that starts 50 ms after the knock: in the trace, not in gyroSum.
+        let d = TapDetector()
+        var taps: [Tap] = []
+        for i in 0..<2000 {
+            let t = Double(i) / 1000
+            let a = Vec3(t >= 1.0 && t < 1.005 ? 0.3 : 0, 0, -1)
+            let late = t >= 1.05 && t < 1.07 ? Vec3(0, 30, 0) : .zero
+            d.addGyro(late, at: t)
+            if let tap = d.addAccel(a, at: t) { taps.append(tap) }
+        }
+        XCTAssertEqual(taps.count, 1)
+        let tap = try! XCTUnwrap(taps.first)
+        XCTAssertEqual(tap.trace?.count, Tap.traceCount)
+        XCTAssertLessThan(tap.gyroSum.magnitude, 1e-6)
+        let gyro40to80 = Array(tap.trace![(Tap.traceCount - 3)...])
+        XCTAssertGreaterThan(gyro40to80[1], 5)
+        XCTAssertEqual(tap.traceFeatures.count, Tap.traceCount)
     }
 
     func testIgnoresKnocksWhileMoving() {
