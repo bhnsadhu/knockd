@@ -34,14 +34,6 @@ struct LiveStatus: View {
 struct MenuView: View {
     @Bindable var model: AppModel
     @State private var editingSlot: TriggerSlot?
-    @State private var showsSettings = false
-
-    private var needsAccessibility: Bool {
-        !model.accessibilityTrusted && TriggerSlot.allCases.contains {
-            let a = model.config.action(for: $0)
-            return a.isOn && a.needsAccessibility
-        }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -64,8 +56,6 @@ struct MenuView: View {
                 }
             } else if model.calibration != nil {
                 CalibrationView(model: model)
-            } else if showsSettings {
-                SettingsPage(model: model)
             } else {
                 if model.config.sideModel == nil {
                     Banner(text: "Teach it your knock first. Takes about a minute.", button: "Start") {
@@ -78,8 +68,8 @@ struct MenuView: View {
                     }
                     .disabled(!model.connected)
                 }
-                if needsAccessibility {
-                    Banner(text: "Key presses need permission.", button: "Allow…") { model.requestAccessibility() }
+                if !model.accessibilityTrusted {
+                    Banner(text: "Needs Accessibility permission.", button: "Allow…") { model.requestAccessibility() }
                 }
 
                 TriggersPage(model: model) { editingSlot = $0 }
@@ -95,10 +85,6 @@ struct MenuView: View {
             Divider()
 
             HStack {
-                if editingSlot == nil && model.calibration == nil {
-                    Button(showsSettings ? "Back" : "Settings…") { showsSettings.toggle() }
-                        .controlSize(.small)
-                }
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
                     Button("Teach my knock") { model.startCalibration() }.controlSize(.small)
@@ -442,48 +428,6 @@ struct AppCommandEditor: View {
         .onDisappear { requestID = UUID() }
         .onChange(of: model.accessibilityTrusted) { _, trusted in
             if trusted { reloadCommands() }
-        }
-    }
-}
-
-struct SettingsPage: View {
-    @Bindable var model: AppModel
-
-    private var sensitivity: Binding<Double> {
-        Binding(get: { Sensitivity.value(for: model.config.threshold) },
-                set: { model.config.threshold = Sensitivity.threshold(for: $0) })
-    }
-
-    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 8)
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("Sensitivity")
-                Slider(value: sensitivity) {
-                    Text("Sensitivity")
-                } minimumValueLabel: {
-                    Text("Firm").font(.caption).foregroundStyle(.secondary)
-                } maximumValueLabel: {
-                    Text("Light").font(.caption).foregroundStyle(.secondary)
-                }
-                .labelsHidden()
-            }
-            switchRow("Ignore knocks while typing", isOn: $model.config.suppressWhileTyping)
-            if model.config.suppressWhileTyping && !model.accessibilityTrusted {
-                Banner(text: "Typing detection needs permission.", button: "Allow…") { model.requestAccessibility() }
-            }
-            switchRow("Play a sound", isOn: $model.config.playSound)
-            switchRow("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
         }
     }
 }

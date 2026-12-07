@@ -200,6 +200,7 @@ final class AppModel {
         }
         client.start()
 
+        setUpLoginItemOnce()
         installInputMonitor()
         every(0.1) { [weak self] in self?.tick() }
         every(2) { [weak self] in self?.refreshTrust() }
@@ -479,19 +480,18 @@ final class AppModel {
         }
     }
 
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
+    /// A menu bar app is only useful if it's running, so it opens at login
+    /// without a setting. Done once, so removing it in System Settings sticks.
+    private func setUpLoginItemOnce() {
+        guard !config.loginItemSetUp else { return }
+        if SMAppService.mainApp.status != .enabled {
             do {
-                if newValue {
-                    try SMAppService.mainApp.register()
-                } else {
-                    try SMAppService.mainApp.unregister()
-                }
+                try SMAppService.mainApp.register()
             } catch {
-                addLog("Open at login: \(error.localizedDescription)")
+                KnockLog.event("Could not add KnockKnock to login items: \(error.localizedDescription)")
             }
         }
+        config.loginItemSetUp = true
     }
 
     // MARK: - Calibration

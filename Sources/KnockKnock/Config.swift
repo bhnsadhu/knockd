@@ -139,18 +139,10 @@ enum TriggerSlot: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// Maps the 0…1 sensitivity slider to a knock threshold in g (log scale).
+/// Bounds for the knock threshold that teaching picks, in g.
 enum Sensitivity {
     static let firm = 0.5
     static let light = 0.01
-
-    static func threshold(for value: Double) -> Double {
-        exp(log(firm) + (log(light) - log(firm)) * value)
-    }
-
-    static func value(for threshold: Double) -> Double {
-        min(max((log(threshold) - log(firm)) / (log(light) - log(firm)), 0), 1)
-    }
 }
 
 struct AppConfig: Codable, Equatable {
@@ -165,6 +157,9 @@ struct AppConfig: Codable, Equatable {
     /// without asking you to knock again.
     var calibrationLeft: [[Double]]?
     var calibrationRight: [[Double]]?
+    /// Open at login is turned on once, on first launch. If it's later removed
+    /// in System Settings, it stays removed.
+    var loginItemSetUp = false
 
     init() {}
 
@@ -183,6 +178,7 @@ struct AppConfig: Codable, Equatable {
         if sideModel?.isValid == false { sideModel = nil }
         calibrationLeft = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationLeft)
         calibrationRight = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationRight)
+        loginItemSetUp = try c.decodeIfPresent(Bool.self, forKey: .loginItemSetUp) ?? d.loginItemSetUp
     }
 
     func action(for slot: TriggerSlot) -> TriggerAction {
