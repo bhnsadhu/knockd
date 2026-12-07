@@ -108,7 +108,7 @@ struct MenuView: View {
                 SettingsPage(model: model)
             } else {
                 if model.config.sideModel == nil {
-                    Banner(text: "Teach it your knock first: 8 on the left, 8 on the right.", button: "Start") {
+                    Banner(text: "Teach it your knock first. Takes about a minute.", button: "Start") {
                         model.startCalibration()
                     }
                     .disabled(!model.connected)
@@ -535,10 +535,7 @@ struct CalibrationView: View {
     var body: some View {
         VStack(spacing: 12) {
             if let session = model.calibration {
-                switch session.step {
-                case .left, .right: collecting(session)
-                case .done: result(session)
-                }
+                if session.isDone { result(session) } else { collecting(session) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -547,36 +544,52 @@ struct CalibrationView: View {
 
     @ViewBuilder
     private func collecting(_ session: CalibrationSession) -> some View {
-        let isLeft = session.step == .left
-        let count = isLeft ? session.left.count : session.right.count
+        let total = CalibrationSession.prompts.count
+        let gotIt = session.feedback == .accepted
         VStack(spacing: 12) {
-            TimelineView(.periodic(from: .now, by: 0.2)) { context in
-                Text(isLeft ? "Knock on the left of the trackpad"
-                     : session.isPausing(at: context.date.timeIntervalSince1970) ? "Pause…" : "Now knock on the right")
-                    .font(.headline)
+            ZStack {
+                Circle().stroke(Color.secondary.opacity(0.2), lineWidth: 6)
+                Circle()
+                    .trim(from: 0, to: Double(session.index) / Double(total))
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Image(systemName: gotIt ? "checkmark"
+                      : session.prompt?.side == .left ? "arrow.left" : "arrow.right")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(gotIt ? Color.green : Color.primary)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            Text("KnockKnock learns how you knock, so it only answers to you.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .frame(width: 84, height: 84)
+            .animation(.snappy(duration: 0.3), value: session.index)
+
+            Text(gotIt ? "Got it" : session.prompt?.title ?? "")
+                .font(.headline)
+
             HStack(spacing: 10) {
-                ForEach(0..<CalibrationSession.perSide, id: \.self) { i in
+                ForEach(0..<(session.prompt?.count ?? 0), id: \.self) { i in
                     Circle()
-                        .fill(i < count ? Color.accentColor : Color.secondary.opacity(0.25))
+                        .fill(!gotIt && i < session.heard.count ? Color.accentColor : Color.secondary.opacity(0.25))
                         .frame(width: 14, height: 14)
                 }
             }
-            .animation(.snappy(duration: 0.2), value: count)
-            Text("One knock a second, as hard as you normally would. Not counting? Knock a bit harder.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Cancel") { model.cancelCalibration() }
-                Button("Undo last") { model.undoCalibrationTap() }
-                    .disabled(session.left.isEmpty)
+            .opacity(gotIt ? 0 : 1)
+            .animation(.snappy(duration: 0.15), value: session.heard.count)
+
+            Group {
+                if case .wrongCount(let heard, let wanted)? = session.feedback {
+                    Text("Heard \(heard) knock\(heard == 1 ? "" : "s"). Knock \(wanted == 2 ? "twice" : "three times"), at your normal pace.")
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("\(session.index) of \(total). It learns how you knock, so it answers to you.")
+                        .foregroundStyle(.secondary)
+                }
             }
-            .controlSize(.small)
+            .font(.caption)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button("Cancel") { model.cancelCalibration() }
+                .controlSize(.small)
         }
     }
 

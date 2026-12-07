@@ -174,35 +174,65 @@ struct DetectionStateTests {
         #expect(model.log.last?.text.contains("Set up") == true)
     }
 
-    @Test func leftKnockStillInRhythmIsNotTheFirstRightKnock() {
-        // From the log: 8 left knocks 0.6 s apart, then a 9th left knock
-        // 0.59 s later filled the first right dot by itself.
-        var session = CalibrationSession()
-        for i in 0..<8 { session.add(tap(10 + Double(i) * 0.65)) }
-        #expect(session.step == .right)
-        let last = 10 + 7 * 0.65
-        #expect(session.add(tap(last + 0.59)) == .switchingSides)
-        #expect(session.add(tap(last + 1.3)) == .switchingSides)  // still going: pause restarts
-        #expect(session.right.isEmpty)
-        #expect(session.isPausing(at: last + 2))
-        #expect(session.add(tap(last + 2.6, side: -1)) == .counted)
-        #expect(session.right.count == 1)
+    /// Knocks one prompt's pattern starting at `t`, and returns when it closes.
+    @discardableResult
+    private func knock(_ session: inout CalibrationSession, _ count: Int, at t: Double,
+                       spacing: Double = 0.4) -> CalibrationSession.Feedback? {
+        let side: Double = session.prompt?.side == .left ? 1 : -1
+        for i in 0..<count { _ = session.add(tap(t + Double(i) * spacing, side: side)) }
+        let end = t + Double(count - 1) * spacing
+        return session.poll(now: end + CalibrationSession.attemptGap + 0.05)
     }
 
-    @Test func teachingIgnoresEchoesOfACountedKnock() {
+    @Test func guidedTeachingWalksThroughEveryPrompt() {
         var session = CalibrationSession()
-        session.add(tap(10))
-        #expect(session.add(tap(10.15)) == .tooSoon)
-        session.add(tap(10.9))
-        #expect(session.left.count == 2)
+        var t = 10.0
+        for prompt in CalibrationSession.prompts {
+            #expect(session.prompt == prompt)
+            #expect(knock(&session, prompt.count, at: t) == .accepted)
+            t += 4
+        }
+        #expect(session.isDone)
+        #expect(session.left.count == 10 && session.right.count == 10)
+        #expect(session.result != nil)
+        #expect(session.suggestedGap.map { abs($0 - 0.56) < 0.001 } == true) // 0.4 s × 1.4
     }
 
-    @Test func undoAcrossTheSwitchCancelsThePause() {
+    @Test func wrongCountIsRejectedAndThePromptRepeats() {
         var session = CalibrationSession()
-        for i in 0..<8 { session.add(tap(10 + Double(i))) }
-        session.undo()
-        #expect(session.step == .left && session.left.count == 7)
-        #expect(session.add(tap(17.5)) == .counted)
+        #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))
+        #expect(session.index == 0 && session.left.isEmpty)
+        #expect(knock(&session, 2, at: 14) == .accepted)
+        #expect(session.index == 1)
+    }
+
+    @Test func knockStillInRhythmAfterAPromptIsNotTheNextAttempt() {
+        // From the log: knocks kept coming in rhythm after a side was done and
+        // one was counted for the next side by itself.
+        var session = CalibrationSession()
+        knock(&session, 2, at: 10)                       // closes at 11.35
+        #expect(session.add(tap(11.5)) == .paused)       // chime / extra knock
+        #expect(session.add(tap(12.2)) == .paused)       // still going: pause restarts
+        #expect(session.heard.isEmpty)
+        #expect(session.isPausing(at: 13))
+        #expect(knock(&session, 2, at: 13.2) == .accepted)
+        #expect(session.right.count == 2)
+    }
+
+    @Test func teachingSavesSideTimingAndStrength() {
+        let model = model()
+        model.startCalibration()
+        var t = 10.0
+        for prompt in CalibrationSession.prompts {
+            let side: Double = prompt.side == .left ? 1 : -1
+            for i in 0..<prompt.count { model.handleTap(tap(t + Double(i) * 0.5, side: side)) }
+            model.tick(now: t + Double(prompt.count - 1) * 0.5 + 1)
+            model.tick(now: t + 3)
+            t += 4
+        }
+        #expect(model.calibration?.isDone == true)
+        #expect(model.config.calibrationLeft?.count == 10)
+        #expect(abs(model.config.maxGap - 0.7) < 0.001)   // 0.5 s × 1.4
     }
 
     @Test func calibrationDiscardsPendingActions() {

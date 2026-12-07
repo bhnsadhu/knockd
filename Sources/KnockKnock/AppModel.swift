@@ -10,73 +10,84 @@ struct LogEntry: Identifiable {
     let text: String
 }
 
-/// Collects calibration knocks: first the left side, then the right.
-struct CalibrationSession {
-    enum Step { case left, right, done }
-
-    static let perSide = 8
-
-    var step = Step.left
-    var left: [Tap] = []
-    var right: [Tap] = []
-    var result: SideModel?
-    var suggestedThreshold: Double?
-
-    /// Quiet needed after the left side before right knocks count. Without it,
-    /// a left knock still in rhythm lands as the first right knock.
-    static let switchPause = 1.2
-    /// Knocks closer than this to the last counted one are echoes or rattle;
-    /// teaching asks for about one knock a second.
-    static let minSpacing = 0.3
-
-    private(set) var ignoreUntil = -Double.infinity
-    private var lastCounted: Double?
-
-    enum Outcome: Equatable { case counted, switchingSides, tooSoon, finished }
-
-    /// Whether the user should wait before knocking on the right.
-    func isPausing(at now: Double) -> Bool { step == .right && right.isEmpty && now < ignoreUntil }
-
-    @discardableResult
-    mutating func add(_ tap: Tap) -> Outcome {
-        if step == .done { return .finished }
-        if tap.time < ignoreUntil {
-            ignoreUntil = tap.time + Self.switchPause  // still knocking: wait for real quiet
-            return .switchingSides
-        }
-        if let last = lastCounted, tap.time - last < Self.minSpacing { return .tooSoon }
-        lastCounted = tap.time
-        switch step {
-        case .left:
-            left.append(tap)
-            if left.count >= Self.perSide {
-                step = .right
-                ignoreUntil = tap.time + Self.switchPause
-            }
-        case .right:
-            right.append(tap)
-            if right.count >= Self.perSide { finish() }
-        case .done:
-            break
-        }
-        return .counted
+/// Guided setup, one prompt at a time, like Touch ID: "Knock twice on the
+/// left", each knock lights a dot, a check and a short pause, then the next
+/// prompt. It learns from real ×2 and ×3 patterns, so follow-up knocks and
+/// the user's own rhythm are part of what it learns.
+struct CalibrationSession: Equatable {
+    struct Prompt: Equatable {
+        let side: Side
+        let count: Int
+        var title: String { "Knock \(count == 2 ? "twice" : "three times") on the \(side.rawValue)" }
     }
 
-    mutating func undo() {
-        switch step {
-        case .left:
-            _ = left.popLast()
-        case .right:
-            if right.isEmpty {
-                step = .left
-                ignoreUntil = -.infinity
-                _ = left.popLast()
-            } else {
-                _ = right.popLast()
-            }
-        case .done:
-            break
+    enum Feedback: Equatable {
+        case accepted
+        case wrongCount(heard: Int, wanted: Int)
+    }
+
+    enum Outcome: Equatable { case heard, paused, finished }
+
+    static let prompts: [Prompt] = [
+        .init(side: .left, count: 2), .init(side: .right, count: 2),
+        .init(side: .left, count: 3), .init(side: .right, count: 3),
+        .init(side: .left, count: 2), .init(side: .right, count: 2),
+        .init(side: .left, count: 3), .init(side: .right, count: 3),
+    ]
+    /// Quiet that ends an attempt. Generous, since the user's rhythm isn't known yet.
+    static let attemptGap = 0.9
+    /// After each attempt, knocks are ignored this long (and until they stop),
+    /// so the chime, rattle or a knock still in rhythm can't start the next one.
+    static let pause = 0.9
+
+    private(set) var index = 0
+    private(set) var left: [Tap] = []
+    private(set) var right: [Tap] = []
+    /// Knocks heard in the current attempt.
+    private(set) var heard: [Tap] = []
+    private(set) var feedback: Feedback?
+    private(set) var pauseUntil = -Double.infinity
+    private(set) var intervals: [Double] = []
+    private(set) var result: SideModel?
+    private(set) var suggestedThreshold: Double?
+    private(set) var suggestedGap: Double?
+
+    var isDone: Bool { index >= Self.prompts.count }
+    var prompt: Prompt? { isDone ? nil : Self.prompts[index] }
+
+    mutating func add(_ tap: Tap) -> Outcome {
+        if isDone { return .finished }
+        if tap.time < pauseUntil {
+            pauseUntil = tap.time + Self.pause  // still knocking: wait for real quiet
+            return .paused
         }
+        feedback = nil
+        heard.append(tap)
+        return .heard
+    }
+
+    /// Whether knocks are being ignored between prompts.
+    func isPausing(at now: Double) -> Bool { now < pauseUntil }
+
+    /// Call regularly. Closes an attempt after a quiet gap, returning how it
+    /// went, and clears the check once the pause is over.
+    @discardableResult
+    mutating func poll(now: Double) -> Feedback? {
+        if feedback == .accepted, now >= pauseUntil { feedback = nil }
+        guard let prompt, let last = heard.last, now - last.time > Self.attemptGap else { return nil }
+        let knocks = PatternGrouper.deliberateKnocks(heard)
+        heard.removeAll()
+        pauseUntil = now + Self.pause
+        guard knocks.count == prompt.count else {
+            feedback = .wrongCount(heard: knocks.count, wanted: prompt.count)
+            return feedback
+        }
+        if prompt.side == .left { left += knocks } else { right += knocks }
+        intervals += zip(knocks.dropFirst(), knocks).map { $0.time - $1.time }
+        feedback = .accepted
+        index += 1
+        if isDone { finish() }
+        return feedback
     }
 
     private mutating func finish() {
@@ -87,7 +98,10 @@ struct CalibrationSession {
             let soft = strengths[strengths.count / 5]
             suggestedThreshold = min(max(soft * 0.4, Sensitivity.light), Sensitivity.firm)
         }
-        step = .done
+        if let slowest = intervals.max() {
+            // Your slowest gap between knocks, with room to spare.
+            suggestedGap = min(max(slowest * 1.4, 0.45), 1.0)
+        }
     }
 }
 
@@ -250,15 +264,12 @@ final class AppModel {
             flushSkipped()
             if nearInput {
                 KnockLog.knock(tap, guess: guess, skipped: "typing")
+            } else if calibration?.add(tap) == .paused {
+                KnockLog.knock(tap, guess: guess, skipped: "between prompts")
             } else {
-                switch calibration?.add(tap) {
-                case .switchingSides: KnockLog.knock(tap, guess: guess, skipped: "switching sides, wait a moment")
-                case .tooSoon: KnockLog.knock(tap, guess: guess, skipped: "echo of the last knock")
-                default: KnockLog.knock(tap, guess: guess, skipped: nil)
-                }
+                KnockLog.knock(tap, guess: guess)
             }
             tapPulse += 1
-            if calibration?.step == .done { commitCalibration() }
             return
         }
         guard canListen else {
@@ -297,6 +308,21 @@ final class AppModel {
 
     func tick(now: Double = Date().timeIntervalSince1970) {
         latestTime = max(latestTime, now)
+        if var session = calibration, !session.isDone {
+            let prompt = session.prompt
+            let feedback = session.poll(now: now)
+            if session != calibration { calibration = session }
+            switch feedback {
+            case .accepted?:
+                KnockLog.fired("Teaching \(session.index)/\(CalibrationSession.prompts.count): \(prompt?.title ?? "")")
+                if config.playSound { NSSound(named: "Tink")?.play() }
+                if session.isDone { commitCalibration() }
+            case .wrongCount(let heard, let wanted)?:
+                KnockLog.ignored("Teaching: heard \(heard) knock\(heard == 1 ? "" : "s"), wanted \(wanted)")
+            case nil:
+                break
+            }
+        }
         if let skipped, now - skipped.last > 3 { flushSkipped() }
         guard canListen else {
             grouper.reset()
@@ -473,12 +499,8 @@ final class AppModel {
 
     func startCalibration() {
         grouper.reset()
-        KnockLog.event("Teaching your knock: 8 left, then 8 right")
+        KnockLog.event("Teaching your knock: \(CalibrationSession.prompts.count) prompts")
         calibration = CalibrationSession()
-    }
-
-    func undoCalibrationTap() {
-        calibration?.undo()
     }
 
     func cancelCalibration() {
@@ -494,9 +516,10 @@ final class AppModel {
         updated.calibrationLeft = session.left.map(\.features)
         updated.calibrationRight = session.right.map(\.features)
         if let t = session.suggestedThreshold { updated.threshold = t }
+        if let gap = session.suggestedGap { updated.maxGap = gap }
         config = updated
-        KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, threshold %.3f g",
-                              Int(model.accuracy * 100), updated.threshold))
+        KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, threshold %.3f g, knocks up to %.2f s apart",
+                              Int(model.accuracy * 100), updated.threshold, updated.maxGap))
         addLog("Learned your knock · left/right \(Int(model.accuracy * 100))% distinct")
     }
 
