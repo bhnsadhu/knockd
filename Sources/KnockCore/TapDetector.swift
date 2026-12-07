@@ -9,7 +9,7 @@ import Foundation
 /// twice. Detection pauses while the Mac is being rotated or carried.
 public final class TapDetector {
     /// Increment when detector behavior changes so the app can recognize an outdated service.
-    public static let revision = 3
+    public static let revision = 4
 
     public struct Settings: Sendable {
         /// Minimum knock strength, in g.
@@ -38,6 +38,10 @@ public final class TapDetector {
         public var followUpFactor: Double = 0.5
         /// Sustained rotation above this (deg/s) counts as the Mac being moved.
         public var moveThreshold: Double = 8
+        /// A firm knock rocks the Mac for a moment, which looked like the Mac
+        /// being moved and hid the next knock. That rocking is the knock, so
+        /// rotation is left out of motion sensing this long after a knock starts.
+        public var knockRockingHold: Double = 0.5
 
         public init() {}
     }
@@ -67,6 +71,7 @@ public final class TapDetector {
     private var gyroPeakMagnitude = 0.0
     private var refractoryUntil = -Double.infinity
     private var movingUntil = -Double.infinity
+    private var rockingUntil = -Double.infinity
     private var lastKnock: (start: Double, magnitude: Double)?
     private var followUpFrom = Double.infinity
     private var followUpUntil = -Double.infinity
@@ -85,7 +90,7 @@ public final class TapDetector {
             gyroLP = g
             return
         }
-        if current == nil {
+        if current == nil && t >= rockingUntil {
             lp += (g - lp) * (dt / (0.2 + dt))
             gyroLP = lp
         }
@@ -160,6 +165,7 @@ public final class TapDetector {
             readyForImpact = false
             quietSince = nil
             tapStart = t
+            rockingUntil = t + settings.knockRockingHold
             gyroPeakMagnitude = gyroHP.magnitude
             current = Tap(time: t, magnitude: m, accelFirst: hp, accelPeak: hp, gyroSum: gyroHP, gyroPeak: gyroHP)
             return nil

@@ -181,6 +181,37 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(detect([(0.5, 0.4), (1.8, 0.03)]).count, 1)
     }
 
+    /// A firm knock at 1.0 s that rocks the Mac, then a second knock at 1.35 s.
+    private func detectRockingDouble(hold: Double?) -> (taps: Int, wasMoving: Bool) {
+        let d = TapDetector()
+        if let hold { d.settings.knockRockingHold = hold }
+        var taps = 0
+        var wasMoving = false
+        for i in 0..<2500 {
+            let t = Double(i) / 1000
+            var a = Vec3(0, 0, -1)
+            for k in [(1.0, 0.4), (1.35, 0.2)] where t >= k.0 && t < k.0 + 0.005 {
+                a += Vec3(k.1, 0, 0) * exp(-(t - k.0) / 0.002)
+            }
+            let rocking = t >= 1.0 ? 60 * exp(-(t - 1.0) / 0.15) : 0  // deg/s, from the knock
+            d.addGyro(Vec3(0, rocking, 0), at: t)
+            wasMoving = wasMoving || d.isMoving
+            if d.addAccel(a, at: t) != nil { taps += 1 }
+        }
+        return (taps, wasMoving)
+    }
+
+    func testRockingFromAFirmKnockDoesNotHideTheNextKnock() {
+        // From the sensor stream: a 0.409 g knock, "moving" 0.1 s later for
+        // 0.4 s, and the second knock of the double was never reported.
+        let before = detectRockingDouble(hold: 0)
+        XCTAssertTrue(before.wasMoving)
+        XCTAssertEqual(before.taps, 1)
+        let now = detectRockingDouble(hold: nil)
+        XCTAssertFalse(now.wasMoving)
+        XCTAssertEqual(now.taps, 2)
+    }
+
     func testIgnoresKnocksWhileMoving() {
         let d = TapDetector()
         var count = 0
