@@ -69,6 +69,8 @@ struct CalibrationSession: Equatable {
     private(set) var result: SideModel?
     private(set) var suggestedThreshold: Double?
     private(set) var suggestedGap: Double?
+    /// The median taught knock, in g.
+    private(set) var knockStrength: Double?
     /// How this person's bursts become knock counts, chosen from their attempts.
     private(set) var countRule = CountRule.standard
 
@@ -178,6 +180,7 @@ struct CalibrationSession: Equatable {
             // 40% of a soft-ish knock: catches your knocks, skips light bumps.
             let soft = strengths[strengths.count / 5]
             suggestedThreshold = min(max(soft * 0.4, Sensitivity.light), Sensitivity.firm)
+            knockStrength = strengths[strengths.count / 2]
         }
         let intervals = attempts.flatMap { a in zip(a.knocks.dropFirst(), a.knocks).map { $0.time - $1.time } }
         if let slowest = intervals.max() {
@@ -206,7 +209,10 @@ final class AppModel {
         didSet { if !connected { grouper.reset() } }
     }
     var status: SensorStatus? {
-        didSet { if status?.sensorOK != true || status?.moving == true { grouper.reset() } }
+        didSet {
+            if status?.moving == true { lastMoved = latestTime }
+            if status?.sensorOK != true || status?.moving == true { grouper.reset() }
+        }
     }
     var daemonError: String? {
         didSet { if daemonError != nil { grouper.reset() } }
@@ -242,13 +248,23 @@ final class AppModel {
     @ObservationIgnored private var quietUntil = -Double.infinity
     /// Latest knock or tick time, on the same clock as knock timestamps.
     @ObservationIgnored private var latestTime = -Double.infinity
+    /// When the sensor last said the Mac was moving.
+    @ObservationIgnored private var lastMoved = -Double.infinity
 
+    /// Picking the Mac up, setting it down or shifting it on your lap ends in
+    /// bumps. A pattern starting this soon after the Mac moved does nothing.
+    static let settleAfterMoving = 2.0
     /// How long after a trigger fires, and after its action finishes, knocks are ignored.
     static let cooldownAfterFire = 1.2
     static let cooldownAfterAction = 0.8
     /// A pattern whose side is less certain than this does nothing, so a
     /// muddled knock never runs the other side's action.
     static let minSideConfidence = 0.8
+    /// Bumps from typing, shifting the Mac or setting something down are far
+    /// softer than a deliberate knock. A pattern's strongest knock must reach
+    /// this share of your usual knock, and every knock in it the smaller share.
+    static let minPeakShare = 0.5
+    static let minKnockShare = 0.25
     @ObservationIgnored private let client = DaemonClient()
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var inputMonitor: InputMonitor?
@@ -363,7 +379,7 @@ final class AppModel {
         }
         if config.suppressWhileTyping && nearInput {
             grouper.reset()
-            skip("typing or clicking", at: tap.time)
+            skip("typing or using the trackpad", at: tap.time)
             return
         }
         latestTime = max(latestTime, tap.time)
@@ -453,12 +469,37 @@ final class AppModel {
         guard canListen else { return }
         // A keyboard/click event can arrive after its vibration was detected.
         guard !config.suppressWhileTyping || !pattern.taps.contains(where: { isNearInput($0.time) }) else {
-            KnockLog.ignored("×\(pattern.count): typing or clicking at the same time")
+            KnockLog.ignored("×\(pattern.count): typing or using the trackpad at the same time")
             return
         }
-        let (side, confidence) = config.sideModel?.classify(pattern.taps) ?? (.unknown, 0)
+        if let first = pattern.taps.first, first.time - lastMoved < Self.settleAfterMoving {
+            KnockLog.ignored("×\(pattern.count): the Mac had just moved")
+            return
+        }
+        let usual = config.usualKnock
+        let strengths = pattern.taps.map(\.magnitude)
+        guard let peak = strengths.max(), let softest = strengths.min(),
+              peak >= usual * Self.minPeakShare, softest >= usual * Self.minKnockShare else {
+            KnockLog.ignored(String(format: "×%d: too soft for a knock (%@ g; yours are about %.2f g)", pattern.count,
+                                    strengths.map { String(format: "%.3f", $0) }.joined(separator: ", "), usual))
+            return
+        }
+        guard let sideModel = config.sideModel else {
+            addLog("Set up left and right knocks before running actions.")
+            return
+        }
+        let (side, confidence) = sideModel.classify(pattern.taps)
         guard side != .unknown else {
             addLog("Set up left and right knocks before running actions.")
+            return
+        }
+        // Your knocks in one pattern land on one side. A strong knock on one
+        // side mustn't outvote a bump on the other.
+        let eachKnock = pattern.taps.map { sideModel.classify([$0]) }
+        guard eachKnock.allSatisfy({ $0.side == side }) else {
+            KnockLog.ignored("×\(pattern.count): knocks on both sides ("
+                + eachKnock.map { "\($0.side.rawValue) \(Int($0.confidence * 100))%" }.joined(separator: ", ") + ")"
+                + droppedNote)
             return
         }
         guard confidence >= Self.minSideConfidence else {
@@ -605,9 +646,10 @@ final class AppModel {
         if let t = session.suggestedThreshold { updated.threshold = t }
         if let gap = session.suggestedGap { updated.maxGap = gap }
         updated.countRule = session.countRule
+        updated.knockStrength = session.knockStrength
         config = updated
-        KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, threshold %.3f g, knocks up to %.2f s apart",
-                              Int(model.accuracy * 100), updated.threshold, updated.maxGap))
+        KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, usual knock %.2f g, knocks up to %.2f s apart",
+                              Int(model.accuracy * 100), updated.usualKnock, updated.maxGap))
         addLog("Learned your knock · left/right \(Int(model.accuracy * 100))% distinct")
     }
 
@@ -620,6 +662,7 @@ final class AppModel {
         updated.sideModel = nil
         updated.calibrationLeft = nil
         updated.calibrationRight = nil
+        updated.knockStrength = nil
         config = updated
     }
 
@@ -642,22 +685,34 @@ final class AppModel {
     }
 }
 
-/// Notices keyboard and mouse/trackpad clicks anywhere on the system.
+/// Notices keys, clicks, scrolls and trackpad gestures anywhere on the system.
 /// Key events from other apps only arrive once Accessibility is granted.
 final class InputMonitor {
     private var monitors: [Any] = []
 
     init(handler: @escaping () -> Void) {
-        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { _ in handler() }) {
+        // Hands on the keys or trackpad also bump the palm rests.
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .keyUp, .flagsChanged,
+            .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+            .otherMouseDown, .otherMouseUp, .scrollWheel, .swipe, .magnify, .rotate, .smartMagnify,
+        ]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { event in
+            if Self.isHandOnMac(event) { handler() }
+        }) {
             monitors.append(global)
         }
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { event in
-            handler()
+            if Self.isHandOnMac(event) { handler() }
             return event
         }) {
             monitors.append(local)
         }
+    }
+
+    /// Momentum scrolling keeps going after the fingers have left the trackpad.
+    static func isHandOnMac(_ event: NSEvent) -> Bool {
+        !(event.type == .scrollWheel && !event.momentumPhase.isEmpty)
     }
 
     deinit {

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import KnockCore
 @testable import KnockdApp
@@ -145,6 +146,22 @@ struct DetectionStateTests {
         model.status = healthy
         model.tick(now: 11)
         #expect(model.lastSlot == nil)
+    }
+
+    @Test func bumpsJustAfterTheMacMovedDoNothing() {
+        // Setting the Mac down or shifting it on your lap ends in a few bumps.
+        let model = model()
+        model.tick(now: 20)
+        var moving = healthy
+        moving.moving = true
+        model.status = moving
+        model.status = healthy
+        addDouble(model, start: 20.5)
+        model.tick(now: 21.5)
+        #expect(model.lastSlot == nil)
+        addDouble(model, start: 23)       // settled: knocks work again
+        model.tick(now: 24)
+        #expect(model.lastSlot == .left2)
     }
 
     @Test func lateKeyboardEventCancelsVibrationPattern() {
@@ -314,6 +331,7 @@ struct DetectionStateTests {
         #expect(model.config.calibrationLeft?.count == 10)
         #expect(abs(model.config.maxGap - 0.7) < 0.001)   // 0.5 s × 1.4
         #expect(model.config.countRule == .standard)       // even knocks: the standard rule fits
+        #expect(model.config.knockStrength == 0.2)
     }
 
     @Test func calibrationDiscardsPendingActions() {
@@ -409,5 +427,49 @@ struct DetectionStateTests {
         model.tick(now: 11)
         #expect(actions().isEmpty)
         #expect(model.lastSlot == nil)
+    }
+
+    // MARK: - Bumps that aren't knocks
+
+    /// A knock whose direction only leans toward `side` (1 left, -1 right).
+    private func leaningTap(_ time: Double, side: Double, lean: Double, magnitude: Double = 0.2) -> Tap {
+        Tap(time: time, magnitude: magnitude, accelFirst: Vec3(side * lean, 1, 0), accelPeak: Vec3(side * lean, 0, 1),
+            gyroSum: Vec3(1, side * lean, 0), gyroPeak: Vec3(0, side * lean, 1))
+    }
+
+    @Test func strongKnockCannotOutvoteABumpOnTheOtherSide() {
+        // From the log: right 51%, then left 100%, ran Left ×2 as "left 99%".
+        let (model, actions, _) = recordingModel()
+        model.handleTap(leaningTap(10, side: -1, lean: 0.2))
+        model.handleTap(tap(10.3))
+        #expect(model.config.sideModel?.classify([leaningTap(0, side: -1, lean: 0.2), tap(0)]).side == .left)
+        model.tick(now: 11)
+        #expect(actions().isEmpty)
+        #expect(model.lastSlot == nil)
+    }
+
+    @Test func bumpsMuchSofterThanYourKnockDoNothing() {
+        let (model, actions, _) = recordingModel()
+        model.config.knockStrength = 0.19
+        // From the log, while typing on and off: 0.068, 0.032, 0.043 g ran Left ×3,
+        // and 0.065, 0.057 g ran Left ×2. Taught knocks were about 0.19 g.
+        for (t, g) in [(10.0, 0.068), (10.25, 0.032), (10.56, 0.043)] { model.handleTap(tap(t, magnitude: g)) }
+        model.tick(now: 11.3)
+        for (t, g) in [(13.0, 0.065), (13.3, 0.057)] { model.handleTap(tap(t, magnitude: g)) }
+        model.tick(now: 14)
+        #expect(actions().isEmpty)
+        // A real knock with a softer second one still works.
+        for (t, g) in [(16.0, 0.20), (16.3, 0.11)] { model.handleTap(tap(t, magnitude: g)) }
+        model.tick(now: 17)
+        #expect(actions().map(\.value) == ["/Applications/Claude.app"])
+    }
+
+    @Test func usualKnockComesFromTeachingOrTheThreshold() throws {
+        let old = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"threshold": 0.06}"#.utf8))
+        #expect(abs(old.usualKnock - 0.15) < 0.0001)   // taught before knockStrength was saved
+        let taught = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"threshold": 0.06, "knockStrength": 0.19}"#.utf8))
+        #expect(taught.usualKnock == 0.19)
+        let broken = try JSONDecoder().decode(AppConfig.self, from: Data(#"{"knockStrength": -1}"#.utf8))
+        #expect(broken.knockStrength == nil)
     }
 }

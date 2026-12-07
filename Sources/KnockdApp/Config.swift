@@ -162,6 +162,12 @@ struct AppConfig: Codable, Equatable {
     var loginItemSetUp = false
     /// How bursts become knock counts for this person, learned in teaching.
     var countRule: CountRule?
+    /// How hard this person knocks: the median taught knock, in g.
+    var knockStrength: Double?
+
+    /// Your usual knock, in g. Until teaching has saved one, it's estimated
+    /// from the threshold, which teaching sets to 40% of a soft-ish knock.
+    var usualKnock: Double { knockStrength ?? threshold / 0.4 }
 
     init() {}
 
@@ -183,6 +189,8 @@ struct AppConfig: Codable, Equatable {
         loginItemSetUp = try c.decodeIfPresent(Bool.self, forKey: .loginItemSetUp) ?? d.loginItemSetUp
         countRule = try? c.decodeIfPresent(CountRule.self, forKey: .countRule)
         if countRule?.isValid == false { countRule = nil }
+        knockStrength = try? c.decodeIfPresent(Double.self, forKey: .knockStrength)
+        if let k = knockStrength, !(k.isFinite && k > 0) { knockStrength = nil }
     }
 
     func action(for slot: TriggerSlot) -> TriggerAction {
