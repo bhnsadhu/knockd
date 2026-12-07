@@ -108,16 +108,18 @@ struct MenuView: View {
                 SettingsPage(model: model)
             } else {
                 if model.config.sideModel == nil {
-                    WelcomeCard(enabled: model.connected) { model.startCalibration() }
+                    Banner(text: "Teach it your knock first. Takes about a minute.", button: "Start") {
+                        model.startCalibration()
+                    }
+                    .disabled(!model.connected)
                 } else if let side = model.config.sideModel, side.accuracy < AppModel.minSideConfidence {
-                    Banner(symbol: "hand.raised", text: "Your left and right knocks look alike, so some won’t run.",
-                           button: "Teach Again") { model.startCalibration() }
+                    Banner(text: "Your left and right knocks look alike, so some won’t run.", button: "Teach again") {
+                        model.startCalibration()
+                    }
                     .disabled(!model.connected)
                 }
                 if needsAccessibility {
-                    Banner(symbol: "lock", text: "Key presses need Accessibility permission.", button: "Allow…") {
-                        model.requestAccessibility()
-                    }
+                    Banner(text: "Key presses need permission.", button: "Allow…") { model.requestAccessibility() }
                 }
 
                 TriggersPage(model: model) { editingSlot = $0 }
@@ -139,7 +141,7 @@ struct MenuView: View {
                 }
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
-                    Button("Teach My Knock") { model.startCalibration() }.controlSize(.small)
+                    Button("Teach my knock") { model.startCalibration() }.controlSize(.small)
                 }
                 Button("Quit") { NSApp.terminate(nil) }.controlSize(.small)
             }
@@ -152,78 +154,19 @@ struct MenuView: View {
     }
 }
 
-/// A short inline notice with one action, like the callouts in System Settings.
 struct Banner: View {
-    var symbol = "exclamationmark.triangle"
     let text: String
     let button: String
     let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
+        HStack {
+            Text(text).font(.caption)
+            Spacer()
             Button(button, action: action).controlSize(.small)
         }
-        .padding(10)
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-/// First run: one clear step before anything else, like a setup screen.
-struct WelcomeCard: View {
-    let enabled: Bool
-    let start: () -> Void
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "hand.tap")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
-            Text("Teach KnockKnock Your Knock").font(.headline)
-            Text("Knock a few patterns on each side. It learns how you knock, so it answers to you. About a minute.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Get Started", action: start)
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!enabled)
-                .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(14)
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-/// Rows in a rounded inset group with hairline dividers, like a grouped form.
-struct GroupedRows<Item: Identifiable, Row: View>: View {
-    let items: [Item]
-    let row: (Item) -> Row
-
-    init(_ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
-        self.items = items
-        self.row = row
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { Divider().padding(.leading, 10) }
-                row(item)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-            }
-        }
-        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+        .padding(8)
+        .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -239,12 +182,14 @@ struct TriggersPage: View {
     }
 
     var body: some View {
-        GroupedRows(TriggerSlot.allCases) { slot in
-            TriggerRow(slot: slot, action: action(slot), shortcuts: model.shortcutNames,
-                       highlighted: model.flash && model.lastSlot == slot,
-                       running: !model.runningSlots.isEmpty,
-                       editAppCommand: { editAppCommand(slot) }) {
-                model.test(slot)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(TriggerSlot.allCases) { slot in
+                TriggerRow(slot: slot, action: action(slot), shortcuts: model.shortcutNames,
+                           highlighted: model.flash && model.lastSlot == slot,
+                           running: !model.runningSlots.isEmpty,
+                           editAppCommand: { editAppCommand(slot) }) {
+                    model.test(slot)
+                }
             }
         }
         .onAppear { model.reloadShortcuts() }
@@ -325,17 +270,20 @@ struct TriggerRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(slot.title)
                 .foregroundStyle(highlighted ? Color.accentColor : .primary)
                 .lineLimit(1)
                 .fixedSize()
+                .frame(width: 58, alignment: .leading)
+            Toggle("", isOn: isOn)
+                .accessibilityLabel("Enable \(slot.title)")
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
             Spacer(minLength: 0)
             if action.isOn {
                 ActionPicker(action.displayName) {
-                    Button("Try It Now", action: test)
-                        .disabled(running || action.validationError != nil)
-                    Divider()
                     Section("Media") {
                         ForEach(Preset.media) { p in Button(p.title) { choose(p.kind, p.value) } }
                     }
@@ -343,22 +291,20 @@ struct TriggerRow: View {
                         ForEach(Preset.system) { p in Button(p.title) { choose(p.kind, p.value) } }
                     }
                     Divider()
-                    Button("App Command…", action: editAppCommand)
+                    Button("App command…", action: editAppCommand)
                     if !shortcuts.isEmpty {
-                        Menu("Shortcuts") {
+                        Menu("My Shortcuts") {
                             ForEach(shortcuts, id: \.self) { name in Button(name) { choose(.shortcut, name) } }
                         }
                     }
-                    Button("Open an App…") { chooseApp() }
+                    Button("Open an app…") { chooseApp() }
                 }
-            } else {
-                Text("Off").foregroundStyle(.secondary)
+                Button(action: test) { Image(systemName: "play.fill") }
+                    .buttonStyle(.borderless)
+                    .disabled(running || action.validationError != nil)
+                    .accessibilityLabel("Test \(slot.title)")
+                    .help("Try it now")
             }
-            Toggle("", isOn: isOn)
-                .accessibilityLabel(slot.title)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
         }
     }
 }
@@ -591,22 +537,16 @@ struct SettingsPage: View {
                 switchRow("Ignore knocks while typing or clicking", isOn: $model.config.suppressWhileTyping)
             }
             if model.config.suppressWhileTyping && !model.accessibilityTrusted {
-                Banner(symbol: "lock", text: "Noticing typing needs Accessibility permission.", button: "Allow…") {
-                    model.requestAccessibility()
-                }
+                Banner(text: "Typing detection needs permission.", button: "Allow…") { model.requestAccessibility() }
             }
             section("General") {
                 switchRow("Play a sound when a trigger runs", isOn: $model.config.playSound)
                 Divider().padding(.leading, 10)
                 switchRow("Open at login", isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
             }
-            HStack {
-                Button(model.loadingShortcuts ? "Refreshing…" : "Refresh Shortcuts") { model.reloadShortcuts() }
-                    .disabled(model.loadingShortcuts)
-                Spacer()
-                Button("Open Knock Log") { NSWorkspace.shared.open(KnockLog.url) }
-            }
-            .controlSize(.small)
+            Button(model.loadingShortcuts ? "Refreshing…" : "Refresh Shortcuts") { model.reloadShortcuts() }
+                .disabled(model.loadingShortcuts)
+                .controlSize(.small)
             if let last = model.lastPattern {
                 Text("Last: \(last)").font(.caption).foregroundStyle(.secondary)
             }

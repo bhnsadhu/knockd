@@ -206,6 +206,22 @@ struct DetectionStateTests {
         #expect(session.index == 1)
     }
 
+    @Test func quickRetryAfterAWrongCountIsHeard() {
+        // From the log: after "heard 2, wanted 3" the retry knocks were skipped.
+        var session = CalibrationSession()
+        #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))  // closes at 11.75
+        #expect(session.add(tap(11.9)) == .heard)
+    }
+
+    @Test func rattleRightAfterAKnockDoesNotMakeATripleIntoFour() {
+        // From the log: 0.165, 0.233, 0.228, then 0.074 g 0.18 s later.
+        let knocks = PatternGrouper.deliberateKnocks([
+            tap(16.39, magnitude: 0.165), tap(16.68, magnitude: 0.233),
+            tap(16.97, magnitude: 0.228), tap(17.15, magnitude: 0.074), tap(17.48, magnitude: 0.045),
+        ])
+        #expect(knocks.count == 3)
+    }
+
     @Test func knockStillInRhythmAfterAPromptIsNotTheNextAttempt() {
         // From the log: knocks kept coming in rhythm after a side was done and
         // one was counted for the next side by itself.

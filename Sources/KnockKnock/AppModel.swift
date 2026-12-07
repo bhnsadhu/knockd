@@ -36,8 +36,8 @@ struct CalibrationSession: Equatable {
     ]
     /// Quiet that ends an attempt. Generous, since the user's rhythm isn't known yet.
     static let attemptGap = 0.9
-    /// After each attempt, knocks are ignored this long (and until they stop),
-    /// so the chime, rattle or a knock still in rhythm can't start the next one.
+    /// After each accepted prompt, knocks are ignored this long (and until they
+    /// stop), so the chime, rattle or a knock still in rhythm can't start the next one.
     static let pause = 0.9
 
     private(set) var index = 0
@@ -77,11 +77,12 @@ struct CalibrationSession: Equatable {
         guard let prompt, let last = heard.last, now - last.time > Self.attemptGap else { return nil }
         let knocks = PatternGrouper.deliberateKnocks(heard)
         heard.removeAll()
-        pauseUntil = now + Self.pause
         guard knocks.count == prompt.count else {
+            // No pause: the attempt already ended in quiet, and a quick retry must count.
             feedback = .wrongCount(heard: knocks.count, wanted: prompt.count)
             return feedback
         }
+        pauseUntil = now + Self.pause
         if prompt.side == .left { left += knocks } else { right += knocks }
         intervals += zip(knocks.dropFirst(), knocks).map { $0.time - $1.time }
         feedback = .accepted

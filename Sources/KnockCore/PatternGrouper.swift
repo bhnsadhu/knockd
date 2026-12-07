@@ -49,7 +49,7 @@ public struct PatternGrouper: Sendable {
     public static let weakRatio = 0.3
     /// A knock this soon after the previous one and under `echoRatio` of its
     /// strength is that knock's echo. Real repeated knocks are evenly strong.
-    public static let echoWindow = 0.16
+    public static let echoWindow = 0.2
     public static let echoRatio = 0.5
 
     /// Drops weak noise and echoes so they can't turn a ×2 into a ×3.
