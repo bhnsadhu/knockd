@@ -56,11 +56,17 @@ public struct CountRule: Codable, Equatable, Sendable {
             }
             kept.append(tap)
         }
-        if trailingRatio > 0, kept.count > 1, kept[kept.count - 1].magnitude < kept[kept.count - 2].magnitude * trailingRatio {
+        if trailingRatio > 0, kept.count > 1,
+           kept[kept.count - 1].time - kept[kept.count - 2].time <= Self.restWindow,
+           kept[kept.count - 1].magnitude < kept[kept.count - 2].magnitude * trailingRatio {
             kept.removeLast()
         }
         return kept
     }
+
+    /// The hand comes to rest 0.25 to 0.55 s after the last knock in the log.
+    /// A softer hit later than this is a slow last knock, not the hand.
+    public static let restWindow = 0.7
 
     /// The candidate that counts the most of these labelled bursts right.
     public static func best(for bursts: [(taps: [Tap], count: Int)]) -> CountRule {

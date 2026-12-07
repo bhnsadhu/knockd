@@ -77,6 +77,12 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.237), (0.41, 0.227), (0.96, 0.111)])).count, 2)
     }
 
+    func testSlowSoftLastKnockStillCounts() {
+        // From the log, "Left ×3": 0.242, 0.217, then 0.103 g 0.93 s later was read as ×2.
+        let hits = burst([(0, 0.242), (0.37, 0.217), (1.30, 0.103)])
+        XCTAssertTrue(CountRule.candidates.allSatisfy { $0.knocks(hits).count == 3 })
+    }
+
     func testFourEvenKnocksStayFourUnderEveryRule() {
         // Asked for three, knocked four of even strength: no rule may turn that into a match.
         let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])
