@@ -5,7 +5,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 // Sockets use SO_NOSIGPIPE, so SIGPIPE stays default: `knockd --probe | head` exits cleanly.
 
 let usage = """
-knockd — knock detection service for KnockKnock (needs root)
+knockd — knock detection service for Knockd (needs root)
 
 usage: knockd [mode] [options]
 

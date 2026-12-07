@@ -1,6 +1,6 @@
 import AppKit
 import Testing
-@testable import KnockKnock
+@testable import KnockdApp
 
 struct ActionTests {
     @Test(arguments: ["cmd+shift+p", "ctrl+grave", "option+left", "space", " CMD + SHIFT + P \n"])
@@ -53,5 +53,12 @@ struct ActionTests {
         let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
         #expect(config.sideModel == nil)
         #expect(config.action(for: .left2).value == "Safari")
+    }
+
+    @Test func feedbackEmailCarriesTheDetailsThatHelp() throws {
+        let url = try #require(Feedback.url)
+        #expect(url.scheme == "mailto")
+        #expect(url.absoluteString.hasPrefix("mailto:\(Feedback.address)?subject=Knockd%20feedback"))
+        #expect(Feedback.details.contains("macOS"))
     }
 }

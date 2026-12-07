@@ -39,7 +39,7 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("KnockKnock").font(.headline)
+                    Text("Knockd").font(.headline)
                     LiveStatus(model: model)
                 }
                 Spacer()
@@ -85,6 +85,7 @@ struct MenuView: View {
             Divider()
 
             HStack {
+                Button("Feedback") { Feedback.compose() }.controlSize(.small)
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
                     Button("Teach my knock") { model.startCalibration() }.controlSize(.small)

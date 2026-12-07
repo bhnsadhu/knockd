@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.knockknock.knockd</string>
+	<string>com.knockd.sensor</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Library/PrivilegedHelperTools/com.knockknock.knockd</string>
+		<string>/Library/PrivilegedHelperTools/com.knockd.sensor</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct KnockKnockApp: App {
+struct KnockdMain: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {

@@ -27,7 +27,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             button.target = self
             button.action = #selector(togglePopover)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.toolTip = "KnockKnock"
+            button.toolTip = "Knockd"
         }
         updateIcon()
     }
@@ -62,7 +62,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.updateIcon() }
         }
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "KnockKnock")
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Knockd")
         image?.isTemplate = true
         item.button?.image = image
     }

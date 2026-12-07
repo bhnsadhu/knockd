@@ -185,14 +185,24 @@ struct AppConfig: Codable, Equatable {
         triggers[slot.rawValue] ?? TriggerAction()
     }
 
-    static var fileURL: URL {
+    private static var supportFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("KnockKnock/config.json")
     }
 
+    static var fileURL: URL { supportFolder.appendingPathComponent("Knockd/config.json") }
+    /// Where the app kept its settings when it was called KnockKnock.
+    static var legacyFileURL: URL { supportFolder.appendingPathComponent("KnockKnock/config.json") }
+
     static func load() -> AppConfig {
-        guard let data = try? Data(contentsOf: fileURL),
-              let config = try? JSONDecoder().decode(AppConfig.self, from: data) else { return AppConfig() }
+        if let data = try? Data(contentsOf: fileURL),
+           let config = try? JSONDecoder().decode(AppConfig.self, from: data) {
+            return config
+        }
+        guard let data = try? Data(contentsOf: legacyFileURL),
+              var config = try? JSONDecoder().decode(AppConfig.self, from: data) else { return AppConfig() }
+        // Keep triggers and teaching; the renamed app is a new login item.
+        config.loginItemSetUp = false
+        config.save()
         return config
     }
 

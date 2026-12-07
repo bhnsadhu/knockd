@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "KnockKnock",
+    name: "Knockd",
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "knockd", targets: ["knockd"]),
-        .executable(name: "KnockKnock", targets: ["KnockKnock"]),
+        .executable(name: "KnockdApp", targets: ["KnockdApp"]),
     ],
     targets: [
         .target(name: "KnockCore"),
@@ -16,12 +16,12 @@ let package = Package(
             linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]
         ),
         .executableTarget(
-            name: "KnockKnock",
+            name: "KnockdApp",
             dependencies: ["KnockCore"],
             linkerSettings: [.linkedFramework("ServiceManagement")]
         ),
         .testTarget(name: "KnockCoreTests", dependencies: ["KnockCore"]),
-        .testTarget(name: "KnockKnockTests", dependencies: ["KnockKnock", "KnockCore"]),
+        .testTarget(name: "KnockdAppTests", dependencies: ["KnockdApp", "KnockCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

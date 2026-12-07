@@ -1,6 +1,6 @@
 import Testing
 import KnockCore
-@testable import KnockKnock
+@testable import KnockdApp
 
 @MainActor
 struct DetectionStateTests {

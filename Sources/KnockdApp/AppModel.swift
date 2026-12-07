@@ -281,7 +281,7 @@ final class AppModel {
 
     var statusText: String {
         if !connected { return "Background service isn't running" }
-        if serviceNeedsUpdate { return "Background service outdated — reinstall KnockKnock" }
+        if serviceNeedsUpdate { return "Background service outdated — reinstall Knockd" }
         if let daemonError { return daemonError }
         guard let status else { return "Connecting…" }
         if !status.sensorOK { return "Motion sensor isn't responding" }
@@ -304,7 +304,7 @@ final class AppModel {
             daemonError = nil
             serviceNeedsUpdate = (message.detectorRevision ?? 0) < TapDetector.revision
             if serviceNeedsUpdate {
-                KnockLog.event("Background service is outdated (needs detector revision \(TapDetector.revision)). Reinstall KnockKnock.")
+                KnockLog.event("Background service is outdated (needs detector revision \(TapDetector.revision)). Reinstall Knockd.")
             }
         case .status:
             status = message.status
@@ -552,7 +552,7 @@ final class AppModel {
             do {
                 try SMAppService.mainApp.register()
             } catch {
-                KnockLog.event("Could not add KnockKnock to login items: \(error.localizedDescription)")
+                KnockLog.event("Could not add Knockd to login items: \(error.localizedDescription)")
             }
         }
         config.loginItemSetUp = true

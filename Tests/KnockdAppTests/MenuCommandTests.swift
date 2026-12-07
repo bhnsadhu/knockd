@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import KnockKnock
+@testable import KnockdApp
 
 struct MenuCommandTests {
     @Test @MainActor func closedAppDiscoveryRequiresAnExplicitOpen() {

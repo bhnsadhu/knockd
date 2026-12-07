@@ -2,7 +2,7 @@ import Foundation
 
 /// Newline-delimited JSON over a Unix socket between knockd and the app.
 public enum KnockSocket {
-    public static let path = "/var/run/knockknock.sock"
+    public static let path = "/var/run/knockd.sock"
 }
 
 public struct SensorStatus: Codable, Equatable, Sendable {
