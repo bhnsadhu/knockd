@@ -55,9 +55,42 @@ final class KnockCoreTests: XCTestCase {
         _ = g.add(t(2, 0.035)); _ = g.add(t(2.33, 0.017)); _ = g.add(t(2.72, 0.033))
         XCTAssertEqual(g.poll(now: 3.5)?.count, 3)
 
-        // Fast, evenly strong knocks are not echoes.
+        // A fast knocker's learned rule keeps knocks 0.15 s apart.
+        g.rule = CountRule(refractory: 0.12, weakRatio: 0.2, trailingRatio: 0.5)
         _ = g.add(t(5, 0.056)); _ = g.add(t(5.15, 0.085)); _ = g.add(t(5.3, 0.071))
         XCTAssertEqual(g.poll(now: 6)?.count, 3)
+    }
+
+    // MARK: Counting rule (bursts from a real teaching session)
+
+    private func burst(_ hits: [(Double, Double)]) -> [Tap] {
+        hits.map { var x = tap(at: $0.0); x.magnitude = $0.1; return x }
+    }
+
+    func testRattleAsStrongAsTheKnockIsNotAKnock() {
+        // "Knock twice": a second hit 0.18 s after the first at 90% of its strength.
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.110), (0.18, 0.099), (0.41, 0.113)])).count, 2)
+    }
+
+    func testHandComingToRestAfterTheLastKnockIsNotAKnock() {
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.267), (0.31, 0.234), (0.63, 0.205), (0.99, 0.074)])).count, 3)
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.237), (0.41, 0.227), (0.96, 0.111)])).count, 2)
+    }
+
+    func testFourEvenKnocksStayFourUnderEveryRule() {
+        // Asked for three, knocked four: no rule may turn that into a match.
+        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.142)])
+        XCTAssertTrue(CountRule.candidates.allSatisfy { $0.knocks(hits).count == 4 })
+    }
+
+    func testBestRuleFitsTheWayThisPersonKnocks() {
+        // A fast knocker: triples 0.15 s apart, which the standard rule reads as fewer.
+        let fast = (0..<4).map { i in (burst([(0, 0.2), (0.15, 0.18), (0.3, 0.19)].map { ($0.0 + Double(i) * 5, $0.1) }), 3) }
+        let rule = CountRule.best(for: fast.map { (taps: $0.0, count: $0.1) })
+        XCTAssertLessThan(rule.refractory, 0.15)
+        XCTAssertTrue(fast.allSatisfy { rule.knocks($0.0).count == 3 })
+        // With nothing to learn from, the standard rule wins ties.
+        XCTAssertEqual(CountRule.best(for: []), .standard)
     }
 
     // MARK: Detector

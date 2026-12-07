@@ -34,7 +34,9 @@ struct CalibrationSession: Equatable {
 
     struct Attempt: Equatable {
         let prompt: Prompt
-        let knocks: [Tap]
+        /// Every hit heard, rattle included, so the counting rule can be re-chosen.
+        let hits: [Tap]
+        var knocks: [Tap]
     }
 
     static let prompts: [Prompt] = [
@@ -43,8 +45,9 @@ struct CalibrationSession: Equatable {
         .init(side: .left, count: 2), .init(side: .right, count: 2),
         .init(side: .left, count: 3), .init(side: .right, count: 3),
     ]
-    /// Quiet that ends an attempt. Generous, since the user's rhythm isn't known yet.
-    static let attemptGap = 0.9
+    /// Quiet that ends an attempt. Generous, since the user's rhythm isn't known
+    /// yet; some people leave over a second between knocks.
+    static let attemptGap = 1.2
     /// After each accepted prompt, knocks are ignored this long (and until they
     /// stop), so the chime, rattle or a knock still in rhythm can't start the next one.
     static let pause = 0.9
@@ -66,6 +69,8 @@ struct CalibrationSession: Equatable {
     private(set) var result: SideModel?
     private(set) var suggestedThreshold: Double?
     private(set) var suggestedGap: Double?
+    /// How this person's bursts become knock counts, chosen from their attempts.
+    private(set) var countRule = CountRule.standard
 
     var left: [Tap] { attempts.filter { $0.prompt.side == .left }.flatMap(\.knocks) }
     var right: [Tap] { attempts.filter { $0.prompt.side == .right }.flatMap(\.knocks) }
@@ -93,18 +98,20 @@ struct CalibrationSession: Equatable {
     mutating func poll(now: Double) -> Feedback? {
         if feedback == .accepted, now >= pauseUntil { feedback = nil }
         guard let prompt, let last = heard.last, now - last.time > Self.attemptGap else { return nil }
-        let knocks = PatternGrouper.deliberateKnocks(heard)
+        let hits = heard
         heard.removeAll()
+        // Rattle and a soft real knock look alike, so accept the pattern if any
+        // candidate rule reads it as the asked count; the best rule is chosen later.
         // No pause after a miss: the attempt already ended in quiet, and a quick retry must count.
-        guard knocks.count == prompt.count else {
-            feedback = .wrongCount(heard: knocks.count, wanted: prompt.count)
+        guard let knocks = Self.knocks(in: hits, count: prompt.count, preferring: countRule) else {
+            feedback = .wrongCount(heard: countRule.knocks(hits).count, wanted: prompt.count)
             return feedback
         }
         if looksLikeOtherSide(knocks, wanted: prompt.side) {
             feedback = .wrongSide(wanted: prompt.side)
             return feedback
         }
-        attempts.append(Attempt(prompt: prompt, knocks: knocks))
+        attempts.append(Attempt(prompt: prompt, hits: hits, knocks: knocks))
         queue.removeFirst()
         pauseUntil = now + Self.pause
         feedback = .accepted
@@ -121,16 +128,31 @@ struct CalibrationSession: Equatable {
         return knocks.contains { model.score($0.features) * sign <= -Self.wrongSideScore }
     }
 
-    /// Final check: each knock is classified by a model taught on every other
-    /// knock. A pattern with a knock on the wrong side is asked again, so the
-    /// model only learns knocks that are really yours on that side.
+    /// The knocks in `hits` under the first rule that counts `count` of them,
+    /// trying `preferred` first.
+    private static func knocks(in hits: [Tap], count: Int, preferring preferred: CountRule) -> [Tap]? {
+        for rule in [preferred] + CountRule.candidates {
+            let knocks = rule.knocks(hits)
+            if knocks.count == count { return knocks }
+        }
+        return nil
+    }
+
+    /// Final check. First picks the counting rule that reads the most of this
+    /// person's patterns right. Then each knock is classified by a model taught
+    /// on every other knock; a pattern with a knock on the wrong side is asked
+    /// again, so the model only learns knocks that are really yours on that side.
     private mutating func verify() {
+        countRule = CountRule.best(for: attempts.map { ($0.hits, $0.prompt.count) })
+        for i in attempts.indices {
+            if let knocks = Self.knocks(in: attempts[i].hits, count: attempts[i].prompt.count, preferring: countRule) {
+                attempts[i].knocks = knocks
+            }
+        }
         let strays = attempts.indices.filter { a in
             attempts[a].knocks.indices.contains { k in
                 var others = attempts
-                var held = others[a].knocks
-                let knock = held.remove(at: k)
-                others[a] = Attempt(prompt: others[a].prompt, knocks: held)
+                let knock = others[a].knocks.remove(at: k)
                 let l = others.filter { $0.prompt.side == .left }.flatMap(\.knocks).map(\.features)
                 let r = others.filter { $0.prompt.side == .right }.flatMap(\.knocks).map(\.features)
                 guard let model = SideModel.train(left: l, right: r) else { return false }
@@ -175,6 +197,7 @@ final class AppModel {
             saveConfiguration(config)
             grouper.reset()
             grouper.maxGap = config.maxGap
+            grouper.rule = config.countRule ?? .standard
             if config.threshold != oldValue.threshold { pushConfig() }
         }
     }
@@ -244,6 +267,7 @@ final class AppModel {
         }
         self.config = loaded
         grouper.maxGap = loaded.maxGap
+        grouper.rule = loaded.countRule ?? .standard
 
         guard startServices else { return }
 
@@ -580,6 +604,7 @@ final class AppModel {
         updated.calibrationRight = session.right.map(\.features)
         if let t = session.suggestedThreshold { updated.threshold = t }
         if let gap = session.suggestedGap { updated.maxGap = gap }
+        updated.countRule = session.countRule
         config = updated
         KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, threshold %.3f g, knocks up to %.2f s apart",
                               Int(model.accuracy * 100), updated.threshold, updated.maxGap))

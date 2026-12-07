@@ -243,6 +243,25 @@ struct DetectionStateTests {
         #expect(session.left.count == 10 && session.right.count == 10)
     }
 
+    @Test func rattleBetweenKnocksDoesNotFailAPrompt() {
+        // From the log: "Knock twice", heard 0.110, 0.099 g 0.18 s later, 0.113 g; was "heard 3".
+        var session = CalibrationSession()
+        for (dt, g) in [(0.0, 0.110), (0.18, 0.099), (0.41, 0.113)] {
+            _ = session.add(tap(10 + dt, magnitude: g))
+        }
+        #expect(session.poll(now: 10.41 + CalibrationSession.attemptGap + 0.05) == .accepted)
+        #expect(session.left.count == 2)
+    }
+
+    @Test func slowDoubleIsOneAttempt() {
+        // From the log: second knock 0.93 s after the first was "heard 1".
+        var session = CalibrationSession()
+        _ = session.add(tap(10))
+        #expect(session.poll(now: 10.93) == nil)
+        _ = session.add(tap(10.93))
+        #expect(session.poll(now: 10.93 + CalibrationSession.attemptGap + 0.05) == .accepted)
+    }
+
     @Test func wrongCountIsRejectedAndThePromptRepeats() {
         var session = CalibrationSession()
         #expect(knock(&session, 3, at: 10) == .wrongCount(heard: 3, wanted: 2))
@@ -260,7 +279,7 @@ struct DetectionStateTests {
 
     @Test func rattleRightAfterAKnockDoesNotMakeATripleIntoFour() {
         // From the log: 0.165, 0.233, 0.228, then 0.074 g 0.18 s later.
-        let knocks = PatternGrouper.deliberateKnocks([
+        let knocks = CountRule.standard.knocks([
             tap(16.39, magnitude: 0.165), tap(16.68, magnitude: 0.233),
             tap(16.97, magnitude: 0.228), tap(17.15, magnitude: 0.074), tap(17.48, magnitude: 0.045),
         ])
@@ -294,6 +313,7 @@ struct DetectionStateTests {
         #expect(model.calibration?.isDone == true)
         #expect(model.config.calibrationLeft?.count == 10)
         #expect(abs(model.config.maxGap - 0.7) < 0.001)   // 0.5 s × 1.4
+        #expect(model.config.countRule == .standard)       // even knocks: the standard rule fits
     }
 
     @Test func calibrationDiscardsPendingActions() {

@@ -160,6 +160,8 @@ struct AppConfig: Codable, Equatable {
     /// Open at login is turned on once, on first launch. If it's later removed
     /// in System Settings, it stays removed.
     var loginItemSetUp = false
+    /// How bursts become knock counts for this person, learned in teaching.
+    var countRule: CountRule?
 
     init() {}
 
@@ -179,6 +181,8 @@ struct AppConfig: Codable, Equatable {
         calibrationLeft = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationLeft)
         calibrationRight = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationRight)
         loginItemSetUp = try c.decodeIfPresent(Bool.self, forKey: .loginItemSetUp) ?? d.loginItemSetUp
+        countRule = try? c.decodeIfPresent(CountRule.self, forKey: .countRule)
+        if countRule?.isValid == false { countRule = nil }
     }
 
     func action(for slot: TriggerSlot) -> TriggerAction {

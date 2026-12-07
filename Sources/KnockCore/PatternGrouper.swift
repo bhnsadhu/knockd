@@ -44,34 +44,15 @@ public struct PatternGrouper: Sendable {
         lastRejectedCount = nil
     }
 
-    /// A knock under this fraction of the strongest knock in its group is
-    /// noise (a bump, a speaker click, chassis rattle), not a deliberate knock.
-    public static let weakRatio = 0.3
-    /// A knock this soon after the previous one and under `echoRatio` of its
-    /// strength is that knock's echo. Real repeated knocks are evenly strong.
-    public static let echoWindow = 0.2
-    public static let echoRatio = 0.5
-
-    /// Drops weak noise and echoes so they can't turn a ×2 into a ×3.
-    public static func deliberateKnocks(_ taps: [Tap]) -> [Tap] {
-        guard let strongest = taps.map(\.magnitude).max() else { return [] }
-        var kept: [Tap] = []
-        for tap in taps where tap.magnitude >= strongest * weakRatio {
-            if let previous = kept.last, tap.time - previous.time < echoWindow,
-               tap.magnitude < previous.magnitude * echoRatio {
-                continue
-            }
-            kept.append(tap)
-        }
-        return kept
-    }
+    /// Turns a burst of hits into deliberate knocks; teaching learns it per person.
+    public var rule = CountRule.standard
 
     /// Knocks dropped as noise or echo from the last finished group.
     public private(set) var lastDroppedCount = 0
 
     private mutating func finish() -> KnockPattern? {
         defer { taps.removeAll() }
-        let kept = Self.deliberateKnocks(taps)
+        let kept = rule.knocks(taps)
         lastDroppedCount = taps.count - kept.count
         guard (minCount...maxCount).contains(kept.count) else {
             lastRejectedCount = kept.count
