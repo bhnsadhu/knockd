@@ -55,10 +55,8 @@ struct ActionTests {
         #expect(config.action(for: .left2).value == "Safari")
     }
 
-    @Test func feedbackEmailCarriesTheDetailsThatHelp() throws {
+    @Test func feedbackEmailStartsBlank() throws {
         let url = try #require(Feedback.url)
-        #expect(url.scheme == "mailto")
-        #expect(url.absoluteString.hasPrefix("mailto:\(Feedback.address)?subject=Knockd%20feedback"))
-        #expect(Feedback.details.contains("macOS"))
+        #expect(url.absoluteString == "mailto:\(Feedback.address)?subject=Knockd%20feedback")
     }
 }
