@@ -54,7 +54,7 @@ struct CalibrationSession: Equatable {
     /// A knock this sure (log-odds) of the other side is a wrong-side knock.
     static let wrongSideScore = 3.0
     /// Checking as you go only once the sides already separate this well.
-    static let checkFromAccuracy = 0.75
+    static let checkFromAccuracy = 0.9
     /// Final check rounds before accepting what there is.
     static let maxRedoRounds = 2
 
@@ -124,10 +124,16 @@ struct CalibrationSession: Equatable {
     /// Checks a new pattern against what's been taught so far, once that's
     /// already good enough to judge by.
     private func looksLikeOtherSide(_ knocks: [Tap], wanted side: Side) -> Bool {
-        guard let model = SideModel.train(left: left.map(\.features), right: right.map(\.features)),
+        let l = left.map(\.features), r = right.map(\.features)
+        guard let model = SideModel.train(left: l, right: r),
               model.accuracy >= Self.checkFromAccuracy else { return false }
+        // A few patterns in, scores run large, so a knock only counts as the
+        // other side if it reads that way about half as surely as your taught
+        // knocks read as their own side. The final check catches subtler strays.
+        let own = (l.map { model.score($0) } + r.map { -model.score($0) }).sorted()
+        let bar = max(Self.wrongSideScore, own[own.count / 2] * 0.5)
         let sign: Double = side == .left ? 1 : -1
-        return knocks.contains { model.score($0.features) * sign <= -Self.wrongSideScore }
+        return knocks.contains { model.score($0.features) * sign <= -bar }
     }
 
     /// The knocks in `hits` under the first rule that counts `count` of them,
@@ -136,6 +142,15 @@ struct CalibrationSession: Equatable {
         for rule in [preferred] + CountRule.candidates {
             let knocks = rule.knocks(hits)
             if knocks.count == count { return knocks }
+        }
+        // The hand coming to rest can land after the last knock at over half
+        // its strength. Extra hits after the asked count, each softer than
+        // every knock before them, are that, not a miscount.
+        let knocks = preferred.knocks(hits)
+        if knocks.count > count,
+           let softestKnock = knocks.prefix(count).map(\.magnitude).min(),
+           knocks.dropFirst(count).allSatisfy({ $0.magnitude < softestKnock }) {
+            return Array(knocks.prefix(count))
         }
         return nil
     }

@@ -78,9 +78,17 @@ final class KnockCoreTests: XCTestCase {
     }
 
     func testFourEvenKnocksStayFourUnderEveryRule() {
-        // Asked for three, knocked four: no rule may turn that into a match.
-        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.142)])
+        // Asked for three, knocked four of even strength: no rule may turn that into a match.
+        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])
         XCTAssertTrue(CountRule.candidates.allSatisfy { $0.knocks(hits).count == 4 })
+    }
+
+    func testAHandThatLandsHardCanBeLearned() {
+        // "Knock three times", heard 0.195, 0.157, 0.235, then 0.142 g as the hand
+        // came to rest, at 60% of the last knock. Teaching can pick a rule for that.
+        let hits = burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.142)])
+        XCTAssertEqual(CountRule.standard.knocks(hits).count, 4)
+        XCTAssertEqual(CountRule.best(for: [(taps: hits, count: 3)]).knocks(hits).count, 3)
     }
 
     func testBestRuleFitsTheWayThisPersonKnocks() {

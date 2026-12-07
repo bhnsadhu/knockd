@@ -270,6 +270,18 @@ struct DetectionStateTests {
         #expect(session.left.count == 2)
     }
 
+    @Test func handComingToRestIsNotAThirdKnock() {
+        // From the log, "Knock twice" heard as 3: the hand landed 0.33 s after
+        // the last knock at 56% and 85% of its strength.
+        for hits in [[(0.0, 0.128), (0.26, 0.147), (0.59, 0.083)],
+                     [(0.0, 0.077), (0.40, 0.078), (0.73, 0.066)]] {
+            var session = CalibrationSession()
+            for (dt, g) in hits { _ = session.add(tap(10 + dt, magnitude: g)) }
+            #expect(session.poll(now: 10.73 + CalibrationSession.attemptGap + 0.05) == .accepted)
+            #expect(session.left.map(\.magnitude) == Array(hits.prefix(2).map(\.1)))
+        }
+    }
+
     @Test func slowDoubleIsOneAttempt() {
         // From the log: second knock 0.93 s after the first was "heard 1".
         var session = CalibrationSession()

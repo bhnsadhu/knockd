@@ -30,7 +30,7 @@ public struct CountRule: Codable, Equatable, Sendable {
         var rules = [standard]
         for refractory in [0.2, 0.12, 0.16, 0.24] {
             for weakRatio in [0.2, 0.3] {
-                for trailingRatio in [0.5, 0] {
+                for trailingRatio in [0.5, 0.75, 0] {
                     let rule = CountRule(refractory: refractory, weakRatio: weakRatio, trailingRatio: trailingRatio)
                     if !rules.contains(rule) { rules.append(rule) }
                 }
