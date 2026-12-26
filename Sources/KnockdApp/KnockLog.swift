@@ -9,9 +9,9 @@ import KnockCore
 ///
 ///     00:22:23.80   knock   left   99%   0.045 g
 ///     00:22:24.05   knock   left   50%   0.020 g
-///     00:22:24.66   ✓ Left ×2 → Claude: File › New Chat
+///     00:22:24.66   ✓ Knock left → Safari: File › New Tab   (left 99%)
 ///
-///     00:22:27.96   ✗ 5 knocks in a row: only ×2 and ×3 are triggers
+///     00:22:27.96   ✗ 5 knocks in a row: knock 2 to 4 times
 enum KnockLog {
     static let url = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Knockd.log")

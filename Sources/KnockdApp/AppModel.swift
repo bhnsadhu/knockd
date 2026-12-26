@@ -299,8 +299,18 @@ final class AppModel {
         if serviceNeedsUpdate { return .error }
         if daemonError != nil { return .error }
         guard let status else { return .warning }
-        if !status.sensorOK || status.moving || !config.enabled || isChoosingCommand { return .warning }
+        if !status.sensorOK || status.moving { return .warning }
+        if isTeaching { return .ok }
+        if !config.enabled || isChoosingCommand { return .warning }
         return .ok
+    }
+
+    /// Teaching listens even while triggers are paused.
+    private var isTeaching: Bool { calibration?.isDone == false }
+
+    /// Teaching needs a service that is running, up to date and hearing the sensor.
+    var canTeach: Bool {
+        connected && !serviceNeedsUpdate && daemonError == nil && status?.sensorOK == true
     }
 
     var statusText: String {
@@ -309,6 +319,7 @@ final class AppModel {
         if let daemonError { return daemonError }
         guard let status else { return "Connecting…" }
         if !status.sensorOK { return "Motion sensor isn't responding" }
+        if isTeaching { return status.moving ? "Keep the Mac still" : "Learning your knock" }
         if !config.enabled { return "Paused" }
         if isChoosingCommand { return "Paused while choosing a command" }
         if status.moving { return "Paused while the Mac is moving" }
@@ -616,10 +627,12 @@ final class AppModel {
     }
 
     /// Saves as soon as calibration finishes, so closing the popup can't lose it.
-    /// The finished session stays on screen to show the result.
+    /// The finished session stays on screen to show the result. Someone who just
+    /// taught their knock wants to use it, so this also ends a pause.
     private func commitCalibration() {
         guard let session = calibration, let model = session.result else { return }
         var updated = config
+        updated.enabled = true
         updated.sideModel = model
         updated.calibrationLeft = session.left.map { $0.features + $0.traceFeatures }
         updated.calibrationRight = session.right.map { $0.features + $0.traceFeatures }

@@ -329,8 +329,9 @@ struct DetectionStateTests {
         #expect(session.right.count == 2)
     }
 
-    @Test func teachingSavesSideTimingAndStrength() {
-        let model = model()
+    /// Answers every teaching prompt, starting at 10 s. Returns when it's done.
+    @discardableResult
+    private func teach(_ model: AppModel) -> Double {
         model.startCalibration()
         var t = 10.0
         for prompt in CalibrationSession.prompts {
@@ -340,10 +341,50 @@ struct DetectionStateTests {
             model.tick(now: t + 3)
             t += 4
         }
+        return t
+    }
+
+    @Test func teachingSavesSideTimingAndStrength() {
+        let model = model()
+        teach(model)
         #expect(model.calibration?.isDone == true)
         #expect(model.config.calibrationLeft?.count == 10)
         #expect(abs(model.config.maxGap - 0.7) < 0.001)   // 0.5 s × 1.4
         #expect(model.config.knockStrength == 0.2)
+    }
+
+    @Test func teachingWhilePausedListensAndEndsThePause() {
+        let model = model()
+        model.config.enabled = false
+        #expect(model.statusText == "Paused" && model.health == .warning)
+        model.startCalibration()
+        #expect(model.statusText == "Learning your knock" && model.health == .ok)
+        model.cancelCalibration()
+        #expect(model.statusText == "Paused" && !model.config.enabled)   // cancelling changes nothing
+
+        let end = teach(model)
+        #expect(model.config.enabled)
+        #expect(model.statusText.hasPrefix("Listening"))
+        model.finishCalibration()
+        addDouble(model, start: end)
+        model.tick(now: end + 1.5)
+        #expect(model.lastSlot == .left)
+    }
+
+    @Test func teachingNeedsAWorkingService() {
+        let model = model()
+        #expect(model.canTeach)
+        model.serviceNeedsUpdate = true
+        #expect(!model.canTeach)
+        model.serviceNeedsUpdate = false
+        model.daemonError = "No data from the motion sensor"
+        #expect(!model.canTeach)
+        model.daemonError = nil
+        model.status?.sensorOK = false
+        #expect(!model.canTeach)
+        model.status = healthy
+        model.connected = false
+        #expect(!model.canTeach)
     }
 
     @Test func calibrationDiscardsPendingActions() {

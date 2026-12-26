@@ -61,12 +61,12 @@ struct MenuView: View {
                     Banner(text: "Teach it your knock first. Takes about a minute.", button: "Start") {
                         model.startCalibration()
                     }
-                    .disabled(!model.connected)
+                    .disabled(!model.canTeach)
                 } else if let side = model.config.sideModel, side.accuracy < AppModel.minSideConfidence {
                     Banner(text: "Your left and right knocks look alike, so some won’t run.", button: "Teach again") {
                         model.startCalibration()
                     }
-                    .disabled(!model.connected)
+                    .disabled(!model.canTeach)
                 }
                 if !model.accessibilityTrusted {
                     Banner(text: "Needs Accessibility permission.", button: "Allow…") { model.requestAccessibility() }
@@ -88,7 +88,9 @@ struct MenuView: View {
                 Button("Feedback") { Feedback.compose() }.controlSize(.small)
                 Spacer()
                 if model.config.sideModel != nil && editingSlot == nil && model.calibration == nil {
-                    Button("Teach my knock") { model.startCalibration() }.controlSize(.small)
+                    Button("Teach my knock") { model.startCalibration() }
+                        .controlSize(.small)
+                        .disabled(!model.canTeach)
                 }
                 Button("Quit") { NSApp.terminate(nil) }.controlSize(.small)
             }
@@ -167,7 +169,7 @@ private struct ActionPicker<Content: View>: View {
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 8)
-            .frame(width: 200, height: 22)
+            .frame(width: 190, height: 22)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
@@ -218,11 +220,13 @@ struct TriggerRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(slot.title)
-                .foregroundStyle(highlighted ? Color.accentColor : .primary)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(width: 58, alignment: .leading)
+            // As wide as the widest name, so the switches line up and no name runs into its switch.
+            ZStack(alignment: .leading) {
+                ForEach(TriggerSlot.allCases) { Text($0.title).hidden() }
+                Text(slot.title).foregroundStyle(highlighted ? Color.accentColor : .primary)
+            }
+            .lineLimit(1)
+            .fixedSize()
             Toggle("", isOn: isOn)
                 .accessibilityLabel("Enable \(slot.title)")
                 .labelsHidden()
@@ -513,6 +517,7 @@ struct CalibrationView: View {
     @ViewBuilder
     private func result(_ session: CalibrationSession) -> some View {
         let distinct = (session.result?.accuracy ?? 0) >= AppModel.minSideConfidence
+        let hasTrigger = TriggerSlot.allCases.contains { model.config.action(for: $0).isOn }
         VStack(spacing: 12) {
             ZStack {
                 Circle().stroke(distinct ? Color.green : Color.orange, lineWidth: 6)
@@ -525,7 +530,7 @@ struct CalibrationView: View {
             if session.result != nil {
                 Text(distinct ? "Learned Your Knock" : "Almost There").font(.headline)
                 Text(distinct
-                     ? "Your left and right knocks look clearly different. Knock away."
+                     ? "Your left and right knocks look clearly different. " + (hasTrigger ? "Knock away." : "Now pick what each one does.")
                      : "Your left and right knocks look alike, so some won’t run. Knock nearer the outer edges and try again.")
                     .font(.callout)
                     .multilineTextAlignment(.center)

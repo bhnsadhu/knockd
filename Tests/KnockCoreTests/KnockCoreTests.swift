@@ -30,8 +30,9 @@ final class KnockCoreTests: XCTestCase {
         var g = PatternGrouper(maxGap: 0.6)
         _ = g.add(tap(at: 0))
         XCTAssertNil(g.poll(now: 1))
-        for i in 0..<4 { _ = g.add(tap(at: 2 + Double(i) * 0.2)) }
+        for i in 0..<5 { _ = g.add(tap(at: 2 + Double(i) * 0.2)) }
         XCTAssertNil(g.poll(now: 4))
+        XCTAssertEqual(g.lastRejectedCount, 5)
     }
 
     func testNewKnockAfterGapClosesPreviousPattern() {
@@ -55,7 +56,7 @@ final class KnockCoreTests: XCTestCase {
         _ = g.add(t(2, 0.035)); _ = g.add(t(2.33, 0.017)); _ = g.add(t(2.72, 0.033))
         XCTAssertEqual(g.poll(now: 3.5)?.count, 3)
 
-        // A fast knocker's learned rule keeps knocks 0.15 s apart.
+        // A shorter refractory keeps knocks 0.15 s apart.
         g.rule = CountRule(refractory: 0.12, weakRatio: 0.2, trailingRatio: 0.5)
         _ = g.add(t(5, 0.056)); _ = g.add(t(5.15, 0.085)); _ = g.add(t(5.3, 0.071))
         XCTAssertEqual(g.poll(now: 6)?.count, 3)

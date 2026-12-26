@@ -8,7 +8,7 @@ public struct PatternGrouper: Sendable {
     public var maxCount: Int
     private var taps: [Tap] = []
 
-    public init(maxGap: Double = 0.6, minCount: Int = 2, maxCount: Int = 3) {
+    public init(maxGap: Double = 0.6, minCount: Int = 2, maxCount: Int = 4) {
         self.maxGap = maxGap
         self.minCount = minCount
         self.maxCount = maxCount
@@ -44,7 +44,7 @@ public struct PatternGrouper: Sendable {
         lastRejectedCount = nil
     }
 
-    /// Turns a burst of hits into deliberate knocks; teaching learns it per person.
+    /// Turns a burst of hits into deliberate knocks.
     public var rule = CountRule.standard
 
     /// Knocks dropped as noise or echo from the last finished group.

@@ -13,7 +13,7 @@ modes:
   (none)            run as the background service the app connects to
   --probe           print raw sensor values once a second
   --taps            print every detected knock
-  --detect          print knocks and grouped patterns (×2, ×3)
+  --detect          print knocks, and each pattern of 2 to 4 knocks
 
 options:
   --threshold G     minimum knock strength in g (default 0.05)
