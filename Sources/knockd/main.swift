@@ -11,6 +11,7 @@ usage: knockd [mode] [options]
 
 modes:
   (none)            run as the background service the app connects to
+  --check           say whether this Mac has the motion sensor (no root needed)
   --probe           print raw sensor values once a second
   --taps            print every detected knock
   --detect          print knocks, and each pattern of 2 to 4 knocks
@@ -36,6 +37,10 @@ func value(for flag: String) -> String {
 while !arguments.isEmpty {
     let argument = arguments.removeFirst()
     switch argument {
+    case "--check":
+        let present = SPUSensor.isPresent
+        print(present ? "This Mac has the motion sensor." : "This Mac doesn't have the motion sensor Knockd listens to.")
+        exit(present ? 0 : 1)
     case "--probe": options.mode = .probe
     case "--taps": options.mode = .taps
     case "--detect": options.mode = .detect

@@ -70,6 +70,23 @@ final class SPUSensor {
         self.interval = interval
     }
 
+    /// Whether this Mac has both sensors. Looking needs no root; listening does.
+    static var isPresent: Bool {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleSPUHIDDevice"), &iterator) == KERN_SUCCESS else {
+            return false
+        }
+        defer { IOObjectRelease(iterator) }
+        var found: Set<SensorKind> = []
+        while true {
+            let service = IOIteratorNext(iterator)
+            if service == 0 { break }
+            if let kind = kind(of: service) { found.insert(kind) }
+            IOObjectRelease(service)
+        }
+        return found == [.accel, .gyro]
+    }
+
     func start() throws {
         guard devices.isEmpty else { return }
         wakeDrivers()

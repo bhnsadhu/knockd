@@ -11,7 +11,7 @@ PLIST=/Library/LaunchDaemons/$LABEL.plist
 LEGACY=com.knockknock.knockd  # the service from when the app was called KnockKnock
 
 if [[ "$(uname -m)" != arm64 ]]; then
-    echo "Knockd needs a Mac with Apple silicon (M1 or later): it reads that chip's motion sensor." >&2
+    echo "Knockd needs a MacBook with Apple silicon: it listens to a motion sensor Intel Macs don't have." >&2
     exit 1
 fi
 if (( $(sw_vers -productVersion | cut -d. -f1) < 15 )); then
@@ -21,6 +21,11 @@ fi
 codesign --verify --strict knockd
 codesign --verify --strict Knockd.app
 plutil -lint "$LABEL.plist" >/dev/null
+# Not every Apple silicon Mac has the sensor, so look before installing anything.
+if ! ./knockd --check; then
+    echo "Nothing was installed." >&2
+    exit 1
+fi
 
 echo "Installing the motion-sensor service. macOS needs your password, because only root can read the sensor."
 sudo -v
