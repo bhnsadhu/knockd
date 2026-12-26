@@ -21,7 +21,10 @@ public struct CountRule: Equatable, Sendable {
         self.trailingRatio = trailingRatio
     }
 
-    public static let standard = CountRule(refractory: 0.2, weakRatio: 0.2, trailingRatio: 0.5)
+    /// Knocks in a pattern are about as hard as each other: the least even one
+    /// knocked on purpose in the log was 0.43. A light tap and then a hard hit
+    /// that ran an action by themselves were 0.21.
+    public static let standard = CountRule(refractory: 0.2, weakRatio: 0.3, trailingRatio: 0.5)
 
     /// The hits in `taps` that are deliberate knocks.
     public func knocks(_ taps: [Tap]) -> [Tap] {

@@ -83,6 +83,13 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.242), (0.37, 0.217), (1.30, 0.103)])).count, 3)
     }
 
+    func testLightTapThenHardHitIsNotADouble() {
+        // From the log: handling the Mac made these three hits, and they ran an action.
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.064), (0.94, 0.301), (1.18, 0.100)])).count, 1)
+        // The least even double knocked on purpose.
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.275), (0.44, 0.643)])).count, 2)
+    }
+
     func testFourEvenKnocksStayFour() {
         XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])).count, 4)
     }
