@@ -333,6 +333,7 @@ struct DetectionStateTests {
     /// Answers every teaching prompt, starting at 10 s. Returns when it's done.
     @discardableResult
     private func teach(_ model: AppModel) -> Double {
+        model.isPopoverOpen = true
         model.startCalibration()
         var t = 10.0
         for prompt in CalibrationSession.prompts {
@@ -366,10 +367,68 @@ struct DetectionStateTests {
         let end = teach(model)
         #expect(model.config.enabled)
         #expect(model.statusText.hasPrefix("Listening"))
-        model.finishCalibration()
+        // The result is still up, saying "Knock away", so knocking has to work.
+        #expect(model.calibration?.isDone == true)
         addDouble(model, start: end)
         model.tick(now: end + 1.5)
         #expect(model.lastSlot == .left)
+    }
+
+    @Test func closingThePopoverAfterTeachingGoesBackToTheTriggers() {
+        let model = model()
+        teach(model)
+        #expect(model.calibration?.isDone == true)
+        model.isPopoverOpen = false
+        #expect(model.calibration == nil)
+    }
+
+    @Test func teachingLeftUnfinishedIsGivenUp() {
+        let model = model()
+        model.isPopoverOpen = true
+        model.startCalibration()
+        model.tick(now: 10)
+        model.tick(now: 200)                      // taking your time is fine
+        model.isPopoverOpen = false               // a stray click
+        model.tick(now: 201)
+        model.tick(now: 230)
+        #expect(model.calibration?.isDone == false)
+        model.isPopoverOpen = true                // picked up again
+        model.tick(now: 300)
+        model.isPopoverOpen = false
+        model.tick(now: 301)
+        model.tick(now: 360)
+        #expect(model.calibration?.isDone == false)
+        model.tick(now: 362)
+        #expect(model.calibration == nil)
+        addDouble(model, start: 363)
+        model.tick(now: 364)
+        #expect(model.lastSlot == .left)
+    }
+
+    @Test func pausingClosesTheSensorAndTeachingOpensIt() {
+        var told: [ClientMessage] = []
+        var config = AppConfig()
+        config.playSound = false
+        let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in }, sendToService: { told.append($0) })
+        model.tick(now: 1)
+        #expect(told.isEmpty)                     // nobody to tell yet
+        model.connected = true
+        model.status = healthy
+        model.tick(now: 2)
+        model.tick(now: 3)
+        #expect(told.map(\.listening) == [true])  // once, not every tick
+        model.config.enabled = false
+        model.tick(now: 4)
+        #expect(told.map(\.listening) == [true, false])
+        #expect(model.statusText == "Paused")
+
+        model.status?.sensorOK = false            // closed, and still teachable
+        #expect(model.canTeach && model.statusText == "Paused")
+        model.status = healthy
+        teach(model)
+        // Teaching opened it, and finishing never closed it in between.
+        #expect(told.map(\.listening) == [true, false, true, true])
+        #expect(told.last?.threshold == model.config.threshold && model.config.enabled)
     }
 
     @Test func teachingNeedsAWorkingService() {

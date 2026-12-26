@@ -295,4 +295,10 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(LineCodec.decode(DaemonMessage.self, from: lines[0]), message)
         XCTAssertEqual(LineCodec.decode(ClientMessage.self, from: lines[1])?.threshold, 0.1)
     }
+
+    func testAppFromBeforeTheSensorCouldCloseStillGetsKnocks() {
+        let old = LineCodec.decode(ClientMessage.self, from: Data(#"{"kind":"config","threshold":0.05}"#.utf8))
+        XCTAssertEqual(old, ClientMessage(kind: .config, threshold: 0.05))
+        XCTAssertNil(old?.listening)              // the service takes that as yes
+    }
 }

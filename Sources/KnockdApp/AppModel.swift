@@ -184,7 +184,7 @@ final class AppModel {
             saveConfiguration(config)
             grouper.reset()
             grouper.maxGap = config.maxGap
-            if config.threshold != oldValue.threshold { pushConfig() }
+            if config.enabled != oldValue.enabled { daemonError = nil }  // the service starts over
         }
     }
 
@@ -214,7 +214,11 @@ final class AppModel {
     var loadingShortcuts = false
     var runningSlots: Set<TriggerSlot> = []
     var isPopoverOpen = false {
-        didSet { if isPopoverOpen != oldValue { grouper.reset() } }
+        didSet {
+            guard isPopoverOpen != oldValue else { return }
+            grouper.reset()
+            if !isPopoverOpen, calibration?.isDone == true { calibration = nil }  // seen the result
+        }
     }
     var isEditingAppCommand = false {
         didSet { if isEditingAppCommand != oldValue { grouper.reset() } }
@@ -232,12 +236,17 @@ final class AppModel {
     @ObservationIgnored private var quietUntil = -Double.infinity
     /// Latest knock or tick time, on the same clock as knock timestamps.
     @ObservationIgnored private var latestTime = -Double.infinity
+    /// Since when teaching has been going on behind a closed popover.
+    @ObservationIgnored private var teachingHiddenSince: Double?
     /// When the sensor last said the Mac was moving.
     @ObservationIgnored private var lastMoved = -Double.infinity
 
     /// Picking the Mac up, setting it down or shifting it on your lap ends in
     /// bumps. A pattern starting this soon after the Mac moved does nothing.
     static let settleAfterMoving = 2.0
+    /// A stray click closes the popover, so teaching waits this long to be
+    /// picked up again. Then it's given up, or knocks would stay off for good.
+    static let abandonTeachingAfter = 60.0
     /// How long after a trigger fires, and after its action finishes, knocks are ignored.
     static let cooldownAfterFire = 1.2
     static let cooldownAfterAction = 0.8
@@ -250,14 +259,19 @@ final class AppModel {
     static let minPeakShare = 0.5
     static let minKnockShare = 0.25
     @ObservationIgnored private let client = DaemonClient()
+    @ObservationIgnored private let sendToService: ((ClientMessage) -> Void)?
+    /// What the service was last told.
+    @ObservationIgnored private var told: ClientMessage?
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var inputMonitor: InputMonitor?
 
     init(config: AppConfig = .load(), startServices: Bool = true,
          saveConfiguration: @escaping (AppConfig) -> Void = { $0.save() },
+         sendToService: ((ClientMessage) -> Void)? = nil,
          runAction: @escaping (TriggerAction, @escaping (String?) -> Void) -> Void = ActionRunner.run) {
         self.saveConfiguration = saveConfiguration
         self.runAction = runAction
+        self.sendToService = sendToService
         var loaded = config
         if let left = loaded.calibrationLeft, let right = loaded.calibrationRight,
            let retrained = SideModel.train(savedLeft: left, savedRight: right), retrained != loaded.sideModel {
@@ -274,11 +288,8 @@ final class AppModel {
         client.onConnectionChange = { [weak self] up in
             guard let self else { return }
             self.connected = up
-            if up {
-                self.pushConfig()
-            } else {
-                self.status = nil
-            }
+            self.told = nil
+            if up { self.syncService() } else { self.status = nil }
         }
         client.start()
 
@@ -297,32 +308,35 @@ final class AppModel {
         if !connected { return .error }
         if serviceNeedsUpdate { return .error }
         if daemonError != nil { return .error }
-        guard let status else { return .warning }
-        if !status.sensorOK || status.moving { return .warning }
-        if isTeaching { return .ok }
-        if !config.enabled || isChoosingCommand { return .warning }
-        return .ok
+        guard wantsKnocks, let status, status.sensorOK, !status.moving else { return .warning }
+        return isChoosingCommand && !isTeaching ? .warning : .ok
     }
 
     /// Teaching listens even while triggers are paused.
     private var isTeaching: Bool { calibration?.isDone == false }
 
-    /// Teaching needs a service that is running, up to date and hearing the sensor.
+    /// The service keeps the motion sensor open only while this is true, so
+    /// pausing Knockd really turns it off.
+    private var wantsKnocks: Bool { config.enabled || isTeaching }
+
+    /// Teaching needs a service that is running, up to date and hearing the
+    /// sensor. While paused the sensor is closed, and teaching opens it.
     var canTeach: Bool {
-        connected && !serviceNeedsUpdate && daemonError == nil && status?.sensorOK == true
+        connected && !serviceNeedsUpdate && daemonError == nil && (!wantsKnocks || status?.sensorOK == true)
     }
 
     var statusText: String {
         if !connected { return "Background service isn't running" }
         if serviceNeedsUpdate { return "Background service outdated — reinstall Knockd" }
         if let daemonError { return daemonError }
+        if !wantsKnocks { return "Paused" }
         guard let status else { return "Connecting…" }
         if !status.sensorOK { return "Motion sensor isn't responding" }
         if isTeaching { return status.moving ? "Keep the Mac still" : "Learning your knock" }
-        if !config.enabled { return "Paused" }
         if isChoosingCommand { return "Paused while choosing a command" }
         if status.moving { return "Paused while the Mac is moving" }
-        return "Listening · \(Int((status.accelRate / 50).rounded() * 50)) Hz"
+        let rate = Int((status.accelRate / 50).rounded() * 50)
+        return rate > 0 ? "Listening · \(rate) Hz" : "Listening"
     }
 
     var menuSymbol: String {
@@ -354,7 +368,7 @@ final class AppModel {
         let nearInput = isNearInput(tap.time)
         let guess = config.sideModel?.classify([tap])
 
-        if calibration != nil {
+        if isTeaching {
             flushSkipped()
             if nearInput {
                 KnockLog.knock(tap, guess: guess, skipped: "typing")
@@ -366,6 +380,7 @@ final class AppModel {
             tapPulse += 1
             return
         }
+        guard config.enabled else { return }  // on its way to closing the sensor
         guard canListen else {
             grouper.reset()
             skip("paused", at: tap.time)
@@ -396,12 +411,23 @@ final class AppModel {
     }
 
     private var canListen: Bool {
-        config.enabled && calibration == nil && connected && daemonError == nil && !serviceNeedsUpdate
+        config.enabled && !isTeaching && connected && daemonError == nil && !serviceNeedsUpdate
             && status?.sensorOK == true && status?.moving == false && !isChoosingCommand
     }
 
     func tick(now: Double = Date().timeIntervalSince1970) {
+        defer { syncService() }
         latestTime = max(latestTime, now)
+        if isTeaching, !isPopoverOpen {
+            let since = teachingHiddenSince ?? now
+            teachingHiddenSince = since
+            if now - since > Self.abandonTeachingAfter {
+                KnockLog.event("Teaching left unfinished")
+                cancelCalibration()
+            }
+        } else {
+            teachingHiddenSince = nil
+        }
         if var session = calibration, !session.isDone {
             let prompt = session.prompt
             let feedback = session.poll(now: now)
@@ -518,8 +544,13 @@ final class AppModel {
         run(action, for: slot)
     }
 
-    private func pushConfig() {
-        client.send(ClientMessage(kind: .config, threshold: config.threshold))
+    /// Tells the service how hard a knock is and whether anyone wants knocks,
+    /// whenever that has changed.
+    private func syncService() {
+        let wanted = ClientMessage(kind: .config, threshold: config.threshold, listening: wantsKnocks)
+        guard connected, wanted != told else { return }
+        told = wanted
+        if let sendToService { sendToService(wanted) } else { client.send(wanted) }
     }
 
     // MARK: - Typing / clicking suppression

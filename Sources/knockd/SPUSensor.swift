@@ -33,11 +33,11 @@ private final class ReportBox {
 
 private func spuReportCallback(
     context: UnsafeMutableRawPointer?, result: IOReturn, sender: UnsafeMutableRawPointer?,
-    type: IOHIDReportType, reportID: UInt32, report: UnsafeMutablePointer<UInt8>, length: CFIndex
+    type: IOHIDReportType, reportID: UInt32, report: UnsafeMutablePointer<UInt8>, length: CFIndex, stamp: UInt64
 ) {
     guard let context else { return }
     let box = Unmanaged<ReportBox>.fromOpaque(context).takeUnretainedValue()
-    box.sensor?.handle(kind: box.kind, report: report, length: length)
+    box.sensor?.handle(kind: box.kind, report: report, length: length, stamp: stamp)
 }
 
 /// Reads the undocumented accelerometer and gyroscope behind Apple Silicon's
@@ -51,6 +51,7 @@ final class SPUSensor {
     var onSample: ((SensorKind, Vec3, Double) -> Void)?
     var onRawReport: ((SensorKind, [UInt8]) -> Void)?
     private(set) var lastReportTime: Double = 0
+    private var startTime: Double = 0
 
     private let interval: Int
     private var counts: [SensorKind: Int] = [:]
@@ -60,6 +61,9 @@ final class SPUSensor {
     private var buffers: [UnsafeMutablePointer<UInt8>] = []
 
     var isRunning: Bool { !devices.isEmpty }
+
+    /// Seconds since the last report, or since starting if there hasn't been one.
+    var quietTime: Double { Date().timeIntervalSince1970 - max(lastReportTime, startTime) }
 
     /// - Parameter interval: requested report interval in microseconds.
     init(interval: Int) {
@@ -100,7 +104,7 @@ final class SPUSensor {
 
             let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
             let box = Unmanaged.passRetained(ReportBox(sensor: self, kind: kind))
-            IOHIDDeviceRegisterInputReportCallback(device, buffer, 4096, spuReportCallback, box.toOpaque())
+            IOHIDDeviceRegisterInputReportWithTimeStampCallback(device, buffer, 4096, spuReportCallback, box.toOpaque())
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
 
             devices.append(device)
@@ -111,6 +115,26 @@ final class SPUSensor {
 
         if found == 0 { throw SensorError.notFound }
         if devices.isEmpty { throw SensorError.openFailed(errors) }
+        startTime = Date().timeIntervalSince1970
+    }
+
+    /// Lets go of the sensor, so its reports stop waking this process.
+    /// `start()` opens it again.
+    func stop() {
+        for (device, buffer) in zip(devices, buffers) {
+            IOHIDDeviceRegisterInputReportWithTimeStampCallback(device, buffer, 4096, nil, nil)
+            IOHIDDeviceUnscheduleFromRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        }
+        devices.removeAll()
+        services.forEach { IOObjectRelease($0) }
+        services.removeAll()
+        boxes.forEach { $0.release() }
+        boxes.removeAll()
+        buffers.forEach { $0.deallocate() }
+        buffers.removeAll()
+        counts = [:]
+        lastReportTime = 0
     }
 
     /// Re-sends the "start reporting" properties, e.g. after sleep.
@@ -124,9 +148,20 @@ final class SPUSensor {
         return counts
     }
 
-    fileprivate func handle(kind: SensorKind, report: UnsafeMutablePointer<UInt8>, length: Int) {
+    /// Seconds per tick of the clock the sensor stamps its reports with.
+    private static let secondsPerTick: Double = {
+        var base = mach_timebase_info_data_t()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(base.denom) / 1e9
+    }()
+
+    fileprivate func handle(kind: SensorKind, report: UnsafeMutablePointer<UInt8>, length: Int, stamp: UInt64) {
         let now = Date().timeIntervalSince1970
         lastReportTime = now
+        // Reports are taken 1.24 ms apart but can arrive 14 ms late, in a bunch.
+        // The side is read from a knock's first 15 ms, so go by when each was taken.
+        let ticks = mach_absolute_time()
+        let taken = stamp > 0 && stamp <= ticks ? now - Double(ticks - stamp) * Self.secondsPerTick : now
         counts[kind, default: 0] += 1
         if let onRawReport {
             onRawReport(kind, Array(UnsafeBufferPointer(start: report, count: length)))
@@ -136,7 +171,7 @@ final class SPUSensor {
         let v = Vec3(Double(Self.int32(report, 6)) * scale,
                      Double(Self.int32(report, 10)) * scale,
                      Double(Self.int32(report, 14)) * scale)
-        onSample?(kind, v, now)
+        onSample?(kind, v, taken)
     }
 
     /// Tells every SPU sensor driver to power up and report. Values must be

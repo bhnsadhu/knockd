@@ -16,7 +16,8 @@ final class SocketServer {
 
     let path: String
     var onConnect: ((Int32) -> Void)?
-    var onMessage: ((ClientMessage) -> Void)?
+    var onMessage: ((ClientMessage, Int32) -> Void)?
+    var onDisconnect: ((Int32) -> Void)?
     var clientCount: Int { clients.count }
 
     private var listenFD: Int32 = -1
@@ -103,7 +104,7 @@ final class SocketServer {
         guard n > 0 else { return }
         for line in client.buffer.append(Data(bytes[0..<n])) {
             if let message = LineCodec.decode(ClientMessage.self, from: line) {
-                onMessage?(message)
+                onMessage?(message, client.fd)
             }
         }
     }
@@ -111,5 +112,6 @@ final class SocketServer {
     private func drop(_ fd: Int32) {
         guard let client = clients.removeValue(forKey: fd) else { return }
         client.source.cancel()
+        onDisconnect?(fd)
     }
 }

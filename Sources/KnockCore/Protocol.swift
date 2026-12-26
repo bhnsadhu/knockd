@@ -50,10 +50,14 @@ public struct ClientMessage: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case config }
     public var kind: Kind
     public var threshold: Double?
+    /// Whether the app wants knocks now. The sensor sleeps while no app does.
+    /// An app from before this was here always does.
+    public var listening: Bool?
 
-    public init(kind: Kind, threshold: Double? = nil) {
+    public init(kind: Kind, threshold: Double? = nil, listening: Bool? = nil) {
         self.kind = kind
         self.threshold = threshold
+        self.listening = listening
     }
 }
 

@@ -15,7 +15,7 @@ final class Daemon {
 
     private let options: Options
     private let sensor: SPUSensor
-    private let detector = TapDetector()
+    private var detector = TapDetector()
     private var server: SocketServer?
     private var rates = (accel: 0.0, gyro: 0.0)
     private var sensorError: String?
@@ -132,41 +132,91 @@ final class Daemon {
                                       detectorRevision: TapDetector.revision), to: fd)
             if let e = self.sensorError { server.send(DaemonMessage(kind: .error, message: e), to: fd) }
         }
-        server.onMessage = { [unowned self] message in
-            if message.kind == .config, let t = message.threshold, t.isFinite {
+        server.onDisconnect = { [unowned self] fd in
+            // Sending a knock can be what finds the app gone, and the sensor
+            // mustn't be closed from inside its own callback.
+            DispatchQueue.main.async { self.listeners.remove(fd) }
+        }
+        server.onMessage = { [unowned self] message, fd in
+            guard message.kind == .config else { return }
+            if let t = message.threshold, t.isFinite {
                 self.detector.settings.threshold = min(max(t, 0.005), 2)
             }
+            if message.listening ?? true { self.listeners.insert(fd) } else { self.listeners.remove(fd) }
         }
         sensor.onSample = { [unowned self] kind, v, t in
             guard let tap = self.feed(kind, v, t), server.clientCount > 0 else { return }
             server.broadcast(DaemonMessage(kind: .tap, tap: tap))
         }
 
+        log("ready on \(options.socketPath)")
+    }
+
+    /// Apps that want knocks now. The sensor is open only while there is one, so
+    /// Knockd switched off costs nothing.
+    private var listeners: Set<Int32> = [] {
+        didSet {
+            guard listeners.isEmpty != oldValue.isEmpty else { return }
+            if listeners.isEmpty { stopListening() } else { startListening() }
+        }
+    }
+
+    private func startListening() {
+        // The Mac may have been turned since last time, and an old idea of which
+        // way is down would read as a knock.
+        let settings = detector.settings
+        detector = TapDetector()
+        detector.settings = settings
+
         trySensor()
         every(1) { [unowned self] in self.updateRates() }
         every(0.1) { [unowned self] in
-            guard server.clientCount > 0 else { return }
-            server.broadcast(DaemonMessage(kind: .status, status: self.currentStatus()))
+            self.server?.broadcast(DaemonMessage(kind: .status, status: self.currentStatus()))
         }
-        every(2) { [unowned self] in
-            guard self.sensor.isRunning, Date().timeIntervalSince1970 - self.sensor.lastReportTime > 2 else { return }
-            if getuid() != 0 {
-                // Opens without root but never reports.
-                let message = "No data from the motion sensor: knockd must run as root"
-                if self.sensorError != message {
-                    self.sensorError = message
-                    self.log(message)
-                    server.broadcast(DaemonMessage(kind: .error, message: message))
-                }
-                return
+        every(2) { [unowned self] in self.checkSensor() }
+    }
+
+    private func stopListening() {
+        timers.forEach { $0.invalidate() }
+        timers.removeAll()
+        sensor.stop()
+        sensorError = nil
+        rates = (0, 0)
+        log("motion sensor closed: nobody is listening")
+    }
+
+    private var quietChecks = 0
+    private var hasHeardSensor = false
+
+    /// The sensor goes quiet after the Mac sleeps, and asking it to report again
+    /// brings it back. If that stops working for a sensor this process has heard
+    /// before, a fresh process gets a fresh start; launchd keeps one running.
+    private func checkSensor() {
+        guard sensor.isRunning, sensor.quietTime > 2 else {
+            if sensor.lastReportTime > 0 { hasHeardSensor = true }
+            quietChecks = 0
+            return
+        }
+        if getuid() != 0 {
+            // Opens without root but never reports.
+            let message = "No data from the motion sensor: knockd must run as root"
+            if sensorError != message {
+                sensorError = message
+                log(message)
+                server?.broadcast(DaemonMessage(kind: .error, message: message))
             }
-            // The sensor goes quiet after sleep; ask it to report again.
-            self.sensor.rewake()
+            return
         }
-        log("listening on \(options.socketPath)")
+        quietChecks += 1
+        if quietChecks > 4, hasHeardSensor {
+            log("motion sensor stayed quiet: restarting")
+            exit(1)
+        }
+        sensor.rewake()
     }
 
     private func trySensor() {
+        guard !listeners.isEmpty else { return }
         do {
             try sensor.start()
             sensorError = nil
@@ -181,9 +231,9 @@ final class Daemon {
     }
 
     private func currentStatus() -> SensorStatus {
-        let fresh = sensor.isRunning && Date().timeIntervalSince1970 - sensor.lastReportTime < 1
-        return SensorStatus(level: detector.level, noise: detector.noise, threshold: detector.effectiveThreshold,
-                            accelRate: rates.accel, gyroRate: rates.gyro, moving: detector.isMoving, sensorOK: fresh)
+        SensorStatus(level: detector.level, noise: detector.noise, threshold: detector.effectiveThreshold,
+                     accelRate: rates.accel, gyroRate: rates.gyro, moving: detector.isMoving,
+                     sensorOK: sensor.isRunning && sensor.quietTime < 1)
     }
 
     // MARK: - Helpers
