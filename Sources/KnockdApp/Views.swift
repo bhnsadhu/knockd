@@ -73,8 +73,8 @@ struct MenuView: View {
                 }
 
                 TriggersPage(model: model) { editingSlot = $0 }
-                if let entry = model.log.last {
-                    Text(entry.text)
+                if let message = model.message {
+                    Text(message)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

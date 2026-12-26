@@ -208,6 +208,11 @@ final class AppModel {
     var tapPulse = 0
     var flash = false
     var log: [LogEntry] = []
+    /// Why the last knocks did nothing. Only while the popover is open, for
+    /// someone trying it out: bumps on the desk shouldn't leave messages behind.
+    private var hint: String?
+    /// The line under the triggers: that, or the last thing that happened.
+    var message: String? { hint ?? log.last?.text }
     var accessibilityTrusted = AXIsProcessTrusted()
     var calibration: CalibrationSession?
     var shortcutNames: [String] = []
@@ -217,6 +222,7 @@ final class AppModel {
         didSet {
             guard isPopoverOpen != oldValue else { return }
             grouper.reset()
+            hint = nil
             if !isPopoverOpen, calibration?.isDone == true { calibration = nil }  // seen the result
         }
     }
@@ -482,6 +488,7 @@ final class AppModel {
         KnockLog.ignored(count == 1
             ? "single knock: no second knock in time" + droppedNote
             : "\(count) knocks in a row: knock 2 to 4 times" + droppedNote)
+        explain("Heard \(count) knock\(count == 1 ? "" : "s"). Knock twice.")
         grouper.clearRejected()
     }
 
@@ -490,10 +497,12 @@ final class AppModel {
         // A keyboard/click event can arrive after its vibration was detected.
         guard !config.suppressWhileTyping || !pattern.taps.contains(where: { isNearInput($0.time) }) else {
             KnockLog.ignored("\(pattern.count) knocks: typing or using the trackpad at the same time")
+            explain("Too close to a key or a click. Try again.")
             return
         }
         if let first = pattern.taps.first, first.time - lastMoved < Self.settleAfterMoving {
             KnockLog.ignored("\(pattern.count) knocks: the Mac had just moved")
+            explain("The Mac had just moved. Try again.")
             return
         }
         let usual = config.usualKnock
@@ -502,6 +511,7 @@ final class AppModel {
               peak >= usual * Self.minPeakShare, softest >= usual * Self.minKnockShare else {
             KnockLog.ignored(String(format: "%d knocks: too soft for a knock (%@ g; yours are about %.2f g)", pattern.count,
                                     strengths.map { String(format: "%.3f", $0) }.joined(separator: ", "), usual))
+            explain("Too soft. Knock a little harder.")
             return
         }
         guard let sideModel = config.sideModel else {
@@ -520,11 +530,12 @@ final class AppModel {
             KnockLog.ignored("\(pattern.count) knocks: on both sides ("
                 + eachKnock.map { "\($0.side.rawValue) \(Int($0.confidence * 100))%" }.joined(separator: ", ") + ")"
                 + droppedNote)
+            explain("Heard both sides. Keep every knock on one side.")
             return
         }
         guard confidence >= Self.minSideConfidence else {
             KnockLog.ignored("\(pattern.count) knocks: not sure which side (\(side.rawValue) \(Int(confidence * 100))%)" + droppedNote)
-            addLog("Not sure which side. Try again.")
+            explain("Not sure which side. Try again.")
             return
         }
         guard let slot = TriggerSlot.slot(side: side) else { return }
@@ -534,7 +545,7 @@ final class AppModel {
 
         guard action.isOn else {
             KnockLog.ignored("\(slot.title) is off (\(sideNote))" + droppedNote)
-            addLog("\(slot.title) is off")
+            explain("\(slot.title) is off.")
             return
         }
         KnockLog.fired("\(slot.title) → \(action.summary)   (\(sideNote))" + droppedNote)
@@ -690,7 +701,12 @@ final class AppModel {
 
     // MARK: - Helpers
 
+    private func explain(_ text: String) {
+        if isPopoverOpen { hint = text }
+    }
+
     func addLog(_ text: String) {
+        hint = nil
         log.append(LogEntry(text: text))
         if log.count > 50 { log.removeFirst(log.count - 50) }
     }

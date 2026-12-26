@@ -577,6 +577,40 @@ struct DetectionStateTests {
         #expect(actions().map(\.value) == ["/Applications/Claude.app"])
     }
 
+    @Test func popoverSaysWhyKnocksDidNothing() {
+        let (model, actions, _) = recordingModel()
+        model.config.knockStrength = 0.2
+        var moving = healthy
+        moving.moving = true
+        func burst(_ knocks: [Tap], quietAt: Double) -> String? {
+            knocks.forEach { model.handleTap($0) }
+            model.tick(now: quietAt)
+            return model.message
+        }
+
+        // Closed, a bump leaves nothing behind.
+        #expect(burst([tap(10), tap(10.3, side: -1)], quietAt: 11) == nil)
+
+        model.isPopoverOpen = true
+        #expect(burst([tap(20), tap(20.3, side: -1)], quietAt: 21) == "Heard both sides. Keep every knock on one side.")
+        #expect(burst([tap(30, magnitude: 0.06), tap(30.3, magnitude: 0.06)], quietAt: 31) == "Too soft. Knock a little harder.")
+        #expect(burst([tap(40)], quietAt: 41) == "Heard 1 knock. Knock twice.")
+        #expect(burst((0..<5).map { tap(50 + Double($0) * 0.3) }, quietAt: 52) == "Heard 5 knocks. Knock twice.")
+        model.status = moving
+        model.status = healthy
+        #expect(burst([tap(53), tap(53.3)], quietAt: 53.9) == "The Mac had just moved. Try again.")
+        #expect(actions().isEmpty)
+
+        // It's gone the next time the popover opens.
+        model.isPopoverOpen = false
+        model.isPopoverOpen = true
+        #expect(model.message == nil)
+
+        // A proper one runs, and says so.
+        #expect(burst([tap(60), tap(60.3)], quietAt: 61)?.hasPrefix("Knock left") == true)
+        #expect(actions().count == 1)
+    }
+
     @Test func olderSideModelIsLearnedAgainFromTheSavedKnocks() throws {
         // Settings from before the side was read from how the Mac tips: a model of
         // 12 directions, and the taught knocks it came from.
