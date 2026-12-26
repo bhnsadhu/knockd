@@ -102,19 +102,17 @@ final class Daemon {
     private static func describe(_ tap: Tap) -> String {
         let a = tap.accelFirst.unit
         let g = tap.gyroSum.unit
-        return String(format: "tap %.3f g  accel(%+.2f %+.2f %+.2f)  gyroΣ(%+.2f %+.2f %+.2f)  hint %@",
-                      tap.magnitude, a.x, a.y, a.z, g.x, g.y, g.z, dominantAxis(tap.gyroSum) as NSString)
+        return String(format: "tap %.3f g  accel(%+.2f %+.2f %+.2f)  gyroΣ(%+.2f %+.2f %+.2f)  tips(%@)",
+                      tap.magnitude, a.x, a.y, a.z, g.x, g.y, g.z, tips(tap) as NSString)
     }
 
-    private static func dominantAxis(_ v: Vec3) -> String {
-        let axes = [("x", v.x), ("y", v.y), ("z", v.z)]
-        guard let top = axes.max(by: { abs($0.1) < abs($1.1) }), abs(top.1) > 0 else { return "-" }
-        return "g" + top.0 + (top.1 >= 0 ? "+" : "-")
+    /// Left and right knocks have opposite signs here.
+    private static func tips(_ tap: Tap) -> String {
+        tap.sideFeatures.map { String(format: "%+.2f", $0) }.joined(separator: " ")
     }
 
     private static func printPattern(_ pattern: KnockPattern) {
-        let hints = pattern.taps.map { dominantAxis($0.gyroSum) }.joined(separator: " ")
-        print("→ \(pattern.count) knocks   [\(hints)]")
+        print("→ \(pattern.count) knocks   " + pattern.taps.map { "(\(tips($0)))" }.joined(separator: " "))
     }
 
     // MARK: - Service mode

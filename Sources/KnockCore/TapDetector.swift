@@ -9,7 +9,7 @@ import Foundation
 /// twice. Detection pauses while the Mac is being rotated or carried.
 public final class TapDetector {
     /// Increment when detector behavior changes so the app can recognize an outdated service.
-    public static let revision = 5
+    public static let revision = 6
 
     public struct Settings: Sendable {
         /// Minimum knock strength, in g.

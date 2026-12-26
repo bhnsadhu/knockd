@@ -3,12 +3,13 @@ import KnockCore
 
 /// Knock history in ~/Library/Logs/Knockd.log: each knock, each pattern,
 /// and why nothing fired when nothing did. Records knocks only, never keys or
-/// clicks. Trimmed to the newest half once it passes 512 KB.
+/// clicks. Trimmed to the newest half once it passes 512 KB. `tips` is what the
+/// side is read from (`Tap.sideFeatures`), to see why one was misread.
 ///
 ///     ── Monday, December 7 ──
 ///
-///     00:22:23.80   knock   left   99%   0.045 g
-///     00:22:24.05   knock   left   50%   0.020 g
+///     00:22:23.80   knock   left   99%   0.045 g   tips -0.91 -0.85 -0.93
+///     00:22:24.05   knock   left   98%   0.030 g   tips -0.77 -0.90 -0.88
 ///     00:22:24.66   ✓ Knock left → Safari: File › New Tab   (left 99%)
 ///
 ///     00:22:27.96   ✗ 5 knocks in a row: knock 2 to 4 times
@@ -37,6 +38,7 @@ enum KnockLog {
         let side = guess.map { $0.side.rawValue.padding(toLength: 6, withPad: " ", startingAt: 0)
             + String(format: "%3d%%", Int(($0.confidence * 100).rounded())) } ?? "side ?    "
         var line = String(format: "  knock   %@   %.3f g", side, tap.magnitude)
+        line += "   tips " + tap.sideFeatures.map { String(format: "%+.2f", $0) }.joined(separator: " ")
         if let skipped { line += "   · skipped: \(skipped)" }
         write(line)
     }

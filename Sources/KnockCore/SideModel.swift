@@ -1,6 +1,6 @@
 import Foundation
 
-/// Left/right classifier trained from calibration knocks.
+/// Left/right classifier trained from calibration knocks, on `Tap.sideFeatures`.
 ///
 /// Diagonal linear discriminant: each feature is modelled as a Gaussian with a
 /// per-side mean and a shared variance, so `score` is the log-likelihood ratio
@@ -34,14 +34,28 @@ public struct SideModel: Codable, Equatable, Sendable {
         return s
     }
 
+    public func score(_ tap: Tap) -> Double { score(tap.sideFeatures) }
+
     public func classify(_ taps: [Tap]) -> (side: Side, confidence: Double) {
         guard isValid, !taps.isEmpty else { return (.unknown, 0) }
-        let s = taps.reduce(0.0) { $0 + score($1.features) }
+        let s = taps.reduce(0.0) { $0 + score($1) }
         let p = 1 / (1 + exp(-s))
         return (s >= 0 ? .left : .right, max(p, 1 - p))
     }
 
-    public static func train(left: [[Double]], right: [[Double]]) -> SideModel? {
+    public static func train(left: [Tap], right: [Tap]) -> SideModel? {
+        train(savedLeft: left.map(\.saved), savedRight: right.map(\.saved))
+    }
+
+    /// Learns from taught knocks as `Tap.saved` keeps them. Knocks taught before
+    /// the trace existed have fewer values, so the model reads what all of them have.
+    public static func train(savedLeft: [[Double]], savedRight: [[Double]]) -> SideModel? {
+        let left = savedLeft.map(Tap.sideFeatures(of:)), right = savedRight.map(Tap.sideFeatures(of:))
+        let shared = (left + right).map(\.count).min() ?? 0
+        return train(left: left.map { Array($0.prefix(shared)) }, right: right.map { Array($0.prefix(shared)) })
+    }
+
+    static func train(left: [[Double]], right: [[Double]]) -> SideModel? {
         guard var model = fit(left: left, right: right) else { return nil }
         var correct = 0
         for i in left.indices {

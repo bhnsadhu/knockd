@@ -118,16 +118,15 @@ struct CalibrationSession: Equatable {
     /// Checks a new pattern against what's been taught so far, once that's
     /// already good enough to judge by.
     private func looksLikeOtherSide(_ knocks: [Tap], wanted side: Side) -> Bool {
-        let l = left.map(\.features), r = right.map(\.features)
-        guard let model = SideModel.train(left: l, right: r),
+        guard let model = SideModel.train(left: left, right: right),
               model.accuracy >= Self.checkFromAccuracy else { return false }
         // A few patterns in, scores run large, so a knock only counts as the
         // other side if it reads that way about half as surely as your taught
         // knocks read as their own side. The final check catches subtler strays.
-        let own = (l.map { model.score($0) } + r.map { -model.score($0) }).sorted()
+        let own = (left.map { model.score($0) } + right.map { -model.score($0) }).sorted()
         let bar = max(Self.wrongSideScore, own[own.count / 2] * 0.5)
         let sign: Double = side == .left ? 1 : -1
-        return knocks.contains { model.score($0.features) * sign <= -bar }
+        return knocks.contains { model.score($0) * sign <= -bar }
     }
 
     /// Final check. Each knock is classified by a model taught on every other
@@ -140,11 +139,11 @@ struct CalibrationSession: Equatable {
                 let others = attempts.indices.flatMap { i in
                     attempts[i].knocks.indices.filter { i != a || $0 != k }.map { (attempts[i].prompt.side, attempts[i].knocks[$0]) }
                 }
-                let l = others.filter { $0.0 == .left }.map(\.1.features)
-                let r = others.filter { $0.0 == .right }.map(\.1.features)
+                let l = others.filter { $0.0 == .left }.map(\.1)
+                let r = others.filter { $0.0 == .right }.map(\.1)
                 guard let model = SideModel.train(left: l, right: r) else { return false }
                 let sign: Double = attempts[a].prompt.side == .left ? 1 : -1
-                return model.score(knock.features) * sign < 0
+                return model.score(knock) * sign < 0
             }
         }
         guard !strays.isEmpty, redoRounds < Self.maxRedoRounds else {
@@ -159,7 +158,7 @@ struct CalibrationSession: Equatable {
 
     private mutating func finish() {
         isDone = true
-        result = SideModel.train(left: left.map(\.features), right: right.map(\.features))
+        result = SideModel.train(left: left, right: right)
         let strengths = (left + right).map(\.magnitude).sorted()
         if !strengths.isEmpty {
             // 40% of a soft-ish knock: catches your knocks, skips light bumps.
@@ -261,7 +260,7 @@ final class AppModel {
         self.runAction = runAction
         var loaded = config
         if let left = loaded.calibrationLeft, let right = loaded.calibrationRight,
-           let retrained = Self.sideModel(left: left, right: right), retrained != loaded.sideModel {
+           let retrained = SideModel.train(savedLeft: left, savedRight: right), retrained != loaded.sideModel {
             // Pick up classifier improvements without recalibrating.
             loaded.sideModel = retrained
             saveConfiguration(loaded)
@@ -634,8 +633,8 @@ final class AppModel {
         var updated = config
         updated.enabled = true
         updated.sideModel = model
-        updated.calibrationLeft = session.left.map { $0.features + $0.traceFeatures }
-        updated.calibrationRight = session.right.map { $0.features + $0.traceFeatures }
+        updated.calibrationLeft = session.left.map(\.saved)
+        updated.calibrationRight = session.right.map(\.saved)
         if let t = session.suggestedThreshold { updated.threshold = t }
         if let gap = session.suggestedGap { updated.maxGap = gap }
         updated.knockStrength = session.knockStrength
@@ -643,14 +642,6 @@ final class AppModel {
         KnockLog.event(String(format: "Learned your knock: left/right %d%% distinct, usual knock %.2f g, knocks up to %.2f s apart",
                               Int(model.accuracy * 100), updated.usualKnock, updated.maxGap))
         addLog("Learned your knock · left/right \(Int(model.accuracy * 100))% distinct")
-    }
-
-    /// The side model from saved teaching. Each saved knock starts with its
-    /// `Tap.features`; any trace features after them are kept for trying
-    /// better models later, and not used yet.
-    static func sideModel(left: [[Double]], right: [[Double]]) -> SideModel? {
-        SideModel.train(left: left.map { Array($0.prefix(Tap.featureCount)) },
-                        right: right.map { Array($0.prefix(Tap.featureCount)) })
     }
 
     func finishCalibration() {

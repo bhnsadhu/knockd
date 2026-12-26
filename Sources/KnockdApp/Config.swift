@@ -170,8 +170,8 @@ struct AppConfig: Codable, Equatable {
     var playSound = true
     var triggers: [String: TriggerAction] = [:]
     var sideModel: SideModel?
-    /// Calibration knock features, kept so an improved classifier can retrain
-    /// without asking you to knock again.
+    /// Each taught knock as `Tap.saved`, kept so an improved classifier can
+    /// retrain without asking you to knock again.
     var calibrationLeft: [[Double]]?
     var calibrationRight: [[Double]]?
     /// Open at login is turned on once, on first launch. If it's later removed
@@ -198,7 +198,9 @@ struct AppConfig: Codable, Equatable {
         playSound = try c.decodeIfPresent(Bool.self, forKey: .playSound) ?? d.playSound
         triggers = TriggerSlot.migrated(try c.decodeIfPresent([String: TriggerAction].self, forKey: .triggers) ?? d.triggers)
         sideModel = try? c.decodeIfPresent(SideModel.self, forKey: .sideModel)
-        if sideModel?.isValid == false { sideModel = nil }
+        // One that reads more than `Tap.sideFeatures` is from a version that read
+        // the side another way. The saved knocks teach its replacement.
+        if let m = sideModel, !m.isValid || m.meanLeft.count > Tap.sideFeatureCount { sideModel = nil }
         calibrationLeft = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationLeft)
         calibrationRight = try? c.decodeIfPresent([[Double]].self, forKey: .calibrationRight)
         loginItemSetUp = try c.decodeIfPresent(Bool.self, forKey: .loginItemSetUp) ?? d.loginItemSetUp

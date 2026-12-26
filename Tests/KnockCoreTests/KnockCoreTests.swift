@@ -220,8 +220,8 @@ final class KnockCoreTests: XCTestCase {
         let tap = try! XCTUnwrap(taps.first)
         XCTAssertEqual(tap.trace?.count, Tap.traceCount)
         XCTAssertLessThan(tap.gyroSum.magnitude, 1e-6)
-        let gyro40to80 = Array(tap.trace![(Tap.traceCount - 3)...])
-        XCTAssertGreaterThan(gyro40to80[1], 5)
+        let gyroInLastSlice = Array(tap.trace![(Tap.traceCount - 3)...])
+        XCTAssertGreaterThan(gyroInLastSlice[1], 5)
         XCTAssertEqual(tap.traceFeatures.count, Tap.traceCount)
     }
 

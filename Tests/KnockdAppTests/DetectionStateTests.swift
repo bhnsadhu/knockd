@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import KnockCore
+@testable import KnockCore
 @testable import KnockdApp
 
 @MainActor
@@ -35,9 +35,10 @@ struct DetectionStateTests {
         #expect(actions.count == 3)
     }
 
+    /// A knock that tips the Mac toward `side` (1 left, -1 right).
     private func tap(_ time: Double, side: Double = 1, magnitude: Double = 0.2) -> Tap {
         Tap(time: time, magnitude: magnitude, accelFirst: Vec3(side, 0, 0), accelPeak: Vec3(side, 0, 0),
-            gyroSum: Vec3(0, side, 0), gyroPeak: Vec3(0, side, 0))
+            gyroSum: Vec3(1, side, 0), gyroPeak: Vec3(1, side, 0))
     }
 
     private var healthy: SensorStatus {
@@ -47,8 +48,8 @@ struct DetectionStateTests {
     private func model() -> AppModel {
         var config = AppConfig()
         config.playSound = false
-        config.sideModel = SideModel.train(left: Array(repeating: tap(0).features, count: 4),
-                                           right: Array(repeating: tap(0, side: -1).features, count: 4))
+        config.sideModel = SideModel.train(left: Array(repeating: tap(0), count: 4),
+                                           right: Array(repeating: tap(0, side: -1), count: 4))
         let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in })
         model.connected = true
         model.status = healthy
@@ -223,7 +224,7 @@ struct DetectionStateTests {
             let wobble = 0.1 * Double(i % 2 == 0 ? 1 : -1)
             _ = session.add(Tap(time: t + Double(i) * 0.4, magnitude: 0.2,
                                 accelFirst: Vec3(side, wobble, 0), accelPeak: Vec3(side, 0, wobble),
-                                gyroSum: Vec3(wobble, side, 0), gyroPeak: Vec3(0, side, wobble)))
+                                gyroSum: Vec3(1, side + wobble, 0), gyroPeak: Vec3(1, side, wobble)))
         }
         return session.poll(now: t + Double(sides.count - 1) * 0.4 + CalibrationSession.attemptGap + 0.05)
     }
@@ -401,8 +402,8 @@ struct DetectionStateTests {
     private func recordingModel() -> (AppModel, () -> [TriggerAction], () -> Void) {
         var config = AppConfig()
         config.playSound = false
-        config.sideModel = SideModel.train(left: Array(repeating: tap(0).features, count: 4),
-                                           right: Array(repeating: tap(0, side: -1).features, count: 4))
+        config.sideModel = SideModel.train(left: Array(repeating: tap(0), count: 4),
+                                           right: Array(repeating: tap(0, side: -1), count: 4))
         config.triggers[TriggerSlot.left.rawValue] = TriggerAction(kind: .open, value: "/Applications/Claude.app")
         config.triggers[TriggerSlot.right.rawValue] = TriggerAction(kind: .open, value: "/Applications/Granola.app")
         var actions: [TriggerAction] = []
@@ -487,7 +488,7 @@ struct DetectionStateTests {
     /// A knock whose direction only leans toward `side` (1 left, -1 right).
     private func leaningTap(_ time: Double, side: Double, lean: Double, magnitude: Double = 0.2) -> Tap {
         Tap(time: time, magnitude: magnitude, accelFirst: Vec3(side * lean, 1, 0), accelPeak: Vec3(side * lean, 0, 1),
-            gyroSum: Vec3(1, side * lean, 0), gyroPeak: Vec3(0, side * lean, 1))
+            gyroSum: Vec3(1, side * lean, 0), gyroPeak: Vec3(1, side * lean, 1))
     }
 
     @Test func strongKnockCannotOutvoteABumpOnTheOtherSide() {
@@ -515,6 +516,24 @@ struct DetectionStateTests {
         for (t, g) in [(16.0, 0.20), (16.3, 0.11)] { model.handleTap(tap(t, magnitude: g)) }
         model.tick(now: 17)
         #expect(actions().map(\.value) == ["/Applications/Claude.app"])
+    }
+
+    @Test func olderSideModelIsLearnedAgainFromTheSavedKnocks() throws {
+        // Settings from before the side was read from how the Mac tips: a model of
+        // 12 directions, and the taught knocks it came from.
+        var old = AppConfig()
+        old.sideModel = SideModel(meanLeft: Array(repeating: 1, count: 12), meanRight: Array(repeating: -1, count: 12),
+                                  variance: Array(repeating: 0.02, count: 12), accuracy: 0.95, samples: 20)
+        old.calibrationLeft = (0..<10).map { _ in tap(0).features }
+        old.calibrationRight = (0..<10).map { _ in tap(0, side: -1).features }
+        let read = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(old))
+        #expect(read.sideModel == nil)
+
+        var saved: AppConfig?
+        let model = AppModel(config: read, startServices: false, saveConfiguration: { saved = $0 })
+        #expect(model.config.sideModel?.classify([tap(0)]).side == .left)
+        #expect(model.config.sideModel?.classify([tap(0, side: -1)]).side == .right)
+        #expect(saved?.sideModel == model.config.sideModel)
     }
 
     @Test func usualKnockComesFromTeachingOrTheThreshold() throws {
