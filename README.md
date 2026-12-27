@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/icon.png" width="96" alt="Knockd app icon: a white hand tapping, on orange"></p>
+<p align="center"><img src="docs/icon.png" width="96" alt="Knockd app icon: two white dots, the knocks, left of a white trackpad on orange"></p>
 
 # Knockd
 
