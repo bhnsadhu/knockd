@@ -4,7 +4,7 @@
 
 **Knock twice on your MacBook to run an action: one for the left of the trackpad, one for the right.**
 
-**[Install it](#run-it-locally)**: free, no account, and nothing leaves your Mac.
+**[Try it → knockd.bhanusadhu.com](https://knockd.bhanusadhu.com)**: knock on the page, no install. The app is free, with no account, and nothing leaves your Mac.
 
 <p align="center"><img src="docs/demo.gif" width="720" alt="The Knockd popover above a drawing of a MacBook, in dark mode. Two knocks land left of the trackpad and Knock left runs Play / Pause. Two land on the right and Knock right runs New Note in Notes. Then Teach my knock asks for two knocks on the left and two on the right, ten prompts in all, and ends on Learned Your Knock."></p>
 <p align="center"><sub>The popover is the app itself, fed pretend knocks. The laptop around it is a drawing.</sub></p>
@@ -141,6 +141,7 @@ Sources/
   KnockdApp/            The menu bar app: popover, teaching, checks, actions
 Tests/                  95 tests, 40 real knocks among them
 scripts/                Build, install, uninstall
+site/                   The website: plain HTML, CSS and JavaScript, no build step
 ```
 
 ## What's next
