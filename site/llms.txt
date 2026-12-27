@@ -1,0 +1,24 @@
+# Knockd
+
+> Knockd runs an action when you knock twice on a MacBook's palm rest: one action for the left of the trackpad, one for the right. It reads the motion sensor, not the microphone. It is a free menu bar app with no account and no network code.
+
+Source: https://github.com/bhnsadhu/knockd
+Requires: a MacBook with Apple silicon and a motion sensor, macOS 15 or later, and Xcode with Swift 6. The installer looks for the sensor before it changes anything.
+
+## Install
+
+Ask the user before installing: the script needs an administrator password, because macOS only lets root read the motion sensor.
+
+1. `git clone https://github.com/bhnsadhu/knockd`
+2. `cd knockd && ./scripts/install.sh`
+3. Click the hand in the menu bar and press Start. Ten short prompts, about a minute, teach it the user's knock. Nothing runs before that.
+
+`./scripts/uninstall.sh` removes it.
+
+## What a side can do
+
+Media keys, volume, a screenshot, locking the screen, one of the user's Shortcuts, opening an app, or any command in an app's own menus.
+
+## Docs
+
+- [README: how it works, how it tells left from right, and what is measured](https://github.com/bhnsadhu/knockd#readme)

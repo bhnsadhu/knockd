@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Knockd: knock on your MacBook to run an action</title>
+<meta name="description" content="Knock twice beside your MacBook's trackpad and it runs an action: one for the left, one for the right. It reads the motion sensor, not the microphone. Free.">
+<link rel="canonical" href="https://knockd.bhanusadhu.com/">
+<meta name="theme-color" content="#d3d4d7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#28282a" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://knockd.bhanusadhu.com/">
+<meta property="og:title" content="Knock, knock.">
+<meta property="og:description" content="Knock twice beside your MacBook's trackpad and it runs an action. This page is a MacBook too: knock on it.">
+<meta property="og:image" content="https://knockd.bhanusadhu.com/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A MacBook's palm rest with Knock, knock polished into the metal and a ripple spreading from beside the trackpad.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/main.js"></script>
+</head>
+<body>
+
+<header id="top">
+<div class="deck">
+  <canvas class="metal" aria-hidden="true"></canvas>
+
+  <div class="row off" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <nav class="row" aria-label="On this page">
+    <a class="key home" href="#top"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="10" y="5" width="12" height="14" rx="3"/><circle cx="4.4" cy="8.6" r="2.4"/><circle cx="4.4" cy="15.4" r="2.4"/></svg>Knockd</a>
+    <a class="key" href="#sides">sides</a>
+    <a class="key" href="#private">private</a>
+    <span class="key space" aria-hidden="true"></span>
+    <a class="key" href="https://github.com/bhnsadhu/knockd">GitHub</a>
+    <a class="key" href="#install">install</a>
+  </nav>
+
+  <h1><span>Knock,</span> <span>knock.</span></h1>
+
+  <button class="palm left" type="button">
+    <span class="dots" aria-hidden="true"></span>
+    <span class="does"><span class="unseen">Knock left: </span>Dark Mode</span>
+  </button>
+
+  <div class="pad">
+    <p class="said" role="status"><span class="if-mouse">Try it here. Click twice on either side.</span><span class="if-touch">Try it here. Tap twice on either side.</span></p>
+  </div>
+
+  <button class="palm right" type="button">
+    <span class="dots" aria-hidden="true"></span>
+    <span class="does"><span class="unseen">Knock right: </span>Screenshot</span>
+  </button>
+</div>
+
+<div class="tell">
+  <p class="lead">Knock twice beside your MacBook&rsquo;s trackpad and it runs an action. One for the left, one for the right.</p>
+  <a class="button" href="#install">Install Knockd</a>
+</div>
+</header>
+
+<main>
+  <section class="jobs">
+    <figure class="popover">
+      <img class="when-light" src="/popover-light.png" width="380" height="204" alt="Knockd's menu. Knock left is on and runs Play / Pause. Knock right is on and runs New Note in Notes. Below them it says: Knock left, Play / Pause.">
+      <img class="when-dark" src="/popover-dark.png" width="380" height="204" alt="Knockd's menu. Knock left is on and runs Play / Pause. Knock right is on and runs New Note in Notes. Below them it says: Knock left, Play / Pause.">
+    </figure>
+    <div class="words">
+      <h2>Give each side a job</h2>
+      <p>Play or pause. Skip a track. Take a screenshot. Lock the screen. Run one of your Shortcuts. Open an app. Or pick any command from an app&rsquo;s own menus.</p>
+    </div>
+  </section>
+
+  <section class="sides" id="sides">
+    <div class="words">
+      <h2>It knows left from right</h2>
+      <p>A knock beside the trackpad rocks the whole Mac. Which end dips keeps changing from knock to knock. The line it rocks along doesn&rsquo;t, and each side has its own.</p>
+    </div>
+    <div class="rocker" role="img" aria-label="A MacBook in the middle of a ring, with a dot on the ring for each of 40 real knocks, showing which end was dipping. 19 of the 20 left knocks are along the line from front left to back right. 17 of the 20 right knocks are along the other line."></div>
+    <div class="score">
+      <p>These are 40 real knocks. Here&rsquo;s how many each version gets right, taught on one session&rsquo;s and tested on the other&rsquo;s.</p>
+      <dl>
+        <div><dt>First version</dt><dd class="of n16">16</dd></div>
+        <div><dt>Flipping a coin</dt><dd class="of n20">20</dd></div>
+        <div><dt>Now</dt><dd class="of n34">34</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="unsure">
+    <h2>Not sure? <span>It does nothing</span></h2>
+    <ul>
+      <li><span class="hits" aria-hidden="true"><i class="l"></i></span>Heard 1 knock. Knock twice.</li>
+      <li><span class="hits" aria-hidden="true"><i class="l"></i><i class="r"></i></span>Heard both sides. Keep every knock on one side.</li>
+      <li><span class="hits" aria-hidden="true"><i class="l low"></i><i class="l low"></i></span>Too soft. Knock a little harder.</li>
+      <li><span class="hits" aria-hidden="true"><i class="k"></i><i class="l"></i><i class="k"></i><i class="l"></i></span>Too close to a key or a click. Try again.</li>
+      <li><span class="hits" aria-hidden="true"><i class="m"></i><i class="l"></i><i class="l"></i></span>The Mac had just moved. Try again.</li>
+    </ul>
+  </section>
+
+  <section class="private" id="private">
+    <h2>It feels.<br>It doesn&rsquo;t listen.</h2>
+    <p>Knockd reads the motion sensor, not the microphone. There&rsquo;s no account and no network code, so nothing leaves your Mac. Switched off, it closes the sensor and uses no CPU at all.</p>
+  </section>
+
+  <section class="install" id="install">
+    <h2>Install it, then teach it your knock</h2>
+    <div class="command">
+      <pre><code>git clone https://github.com/bhnsadhu/knockd
+cd knockd &amp;&amp; ./scripts/install.sh</code></pre>
+      <button type="button" class="copy">Copy</button>
+    </div>
+    <div class="steps">
+      <div>
+        <h3>Will it work on mine?</h3>
+        <p>You need a MacBook with Apple silicon, macOS 15 or later, and Xcode. Not every model has the motion sensor, so the installer looks for it before it changes anything.</p>
+        <h3>Why does it want my password?</h3>
+        <p>macOS only lets an administrator read that sensor. The part that does is small and only reports knocks. The part that runs your actions is an ordinary app.</p>
+        <h3>And then?</h3>
+        <p>Click the hand in your menu bar and press Start. Ten short prompts, about a minute, and it knows how you knock.</p>
+      </div>
+      <figure class="popover">
+        <img class="when-light" src="/teach-light.png" width="380" height="330" alt="Knockd learning a knock. It says Knock twice on the left, with one of two dots filled in." loading="lazy">
+        <img class="when-dark" src="/teach-dark.png" width="380" height="330" alt="Knockd learning a knock. It says Knock twice on the left, with one of two dots filled in." loading="lazy">
+      </figure>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="https://github.com/bhnsadhu/knockd">Knockd on GitHub</a>
+  <p>This page knows one more knock. So do you.</p>
+</footer>
+
+<div class="shot" aria-hidden="true"></div>
+</body>
+</html>
