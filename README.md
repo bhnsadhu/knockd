@@ -158,3 +158,7 @@ Next:
 - Teach with the newest reading, the first 15 ms of a knock. It did best on simulated knocks, and no real ones have been through it yet.
 - Count wrong and missed actions over a week of normal use. Those two numbers decide whether 80% sure is the right bar.
 - Try it on other MacBooks, and with other people's knocks.
+
+---
+
+[MIT license](LICENSE)
