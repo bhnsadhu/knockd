@@ -79,7 +79,9 @@ A double here is two of those knocks in a row. Teaching asks again when a knock 
 
 Replayed over the log, the teaching tries that counted still do, 59 of 77. Of 201 other bursts, three changed: this one and a lone knock with faint echoes stopped counting, and a burst of five became four.
 
-**A sensor with no manual.** It sends nothing at all until every driver in its family is switched on with 32-bit values. Then readings arrive in bunches, up to 14 ms late, when the side is read partly from a knock's first 15 ms. Each reading carries its own timestamp, so knocks are timed by those ([sensor](Sources/knockd/SPUSensor.swift)). A firm knock also tipped the Mac enough to pass for someone picking it up, which hid the next knock, so turning is ignored for half a second after one ([detector](Sources/KnockCore/TapDetector.swift)).
+**A sensor with no manual.** It sends nothing until every driver in its family is switched on, with 32-bit values. Readings then arrive in bunches, up to 14 ms late, and the side is read partly from a knock's first 15 ms. So knocks are timed by the stamp on each reading ([sensor](Sources/knockd/SPUSensor.swift)).
+
+A firm knock also tipped the Mac enough to pass for someone picking it up, which hid the next one. Turning is now ignored for half a second after a knock ([detector](Sources/KnockCore/TapDetector.swift)).
 
 ## Results
 
@@ -119,9 +121,9 @@ You need a MacBook with Apple silicon, macOS 15 or later, and Xcode with Swift 6
 ```bash
 git clone https://github.com/bhnsadhu/knockd.git
 cd knockd
-./scripts/install.sh      # build, then install the app and the sensor service (asks for your password)
+./scripts/install.sh      # build and install (asks for your password)
 swift test                # 95 tests
-./scripts/uninstall.sh    # remove both and keep your settings (add --all to remove those too)
+./scripts/uninstall.sh    # remove it, keep your settings (--all removes those too)
 ```
 
 Click the hand in the menu bar and press **Start** to teach it. To update, pull and run `install.sh` again: triggers and teaching are kept.
