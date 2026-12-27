@@ -1,55 +1,157 @@
-# KnockKnock
+<p align="center"><img src="docs/icon.png" width="96" alt="Knockd app icon: a white hand tapping, on orange"></p>
 
-Knock twice or three times on your MacBook's palm rest, left or right of the trackpad, to run something: play/pause, a Shortcut, an app, a keystroke or a shell command.
+# Knockd
 
-It uses the accelerometer and gyroscope built into Apple Silicon MacBooks, so it reacts to knocks, not to sound.
+**Knock twice on your MacBook to run an action: one for the left of the trackpad, one for the right.**
+
+**[Install it](#run-it-locally)**: free, no account, and nothing leaves your Mac.
+
+<p align="center"><img src="docs/demo.gif" width="720" alt="The Knockd popover above a drawing of a MacBook, in dark mode. Two knocks land left of the trackpad and Knock left runs Play / Pause. Two land on the right and Knock right runs New Note in Notes. Then Teach my knock asks for two knocks on the left and two on the right, ten prompts in all, and ends on Learned Your Knock."></p>
+<p align="center"><sub>The popover is the app itself, fed pretend knocks. The laptop around it is a drawing.</sub></p>
+
+## The problem
+
+Pausing a song or opening a new note takes the right app in front, or a key combination you have to remember. Meanwhile your hands rest on the one part of a MacBook that does nothing.
+
+The Mac can feel a knock there. It has an accelerometer and a gyroscope, though macOS gives apps no public way to read them. Reading them is the easy half. The hard half is that a knock looks a lot like a bump or a hard keystroke, and an action that runs by itself is worse than no action.
+
+**The goal: two knocks on a side run that side's action, and nothing else runs anything.**
 
 ## How it works
 
-- **knockd** is a small background service that runs as root, because macOS only lets root read the motion sensor. It detects single knocks and streams them over a local socket (`/var/run/knockknock.sock`, open to logged-in users only). It never runs your actions.
-- **KnockKnock.app** is a menu bar app that runs as you. It groups knocks into patterns (×2, ×3), works out left or right from your calibration, and runs the action you set.
+1. **Teach it your knock.** Ten prompts, five a side, about a minute. It learns how hard you knock, how fast, and what left and right feel like on your Mac.
+2. **Pick what each side does.** Media keys, a screenshot, locking the screen, one of your Shortcuts, opening an app, or any command in an app's own menus.
+3. **Knock.** Two to four knocks on one side, at your own pace. When they stop, the action runs.
+4. **See why it didn't.** Knock with the popover open and it says what was wrong: too soft, both sides, one knock, or the Mac had just moved.
 
-Four triggers: **Left ×2, Left ×3, Right ×2, Right ×3**. Each is a switch. Off does nothing.
+## Product decisions
 
-## Install
+| Decision | Trade-off |
+| --- | --- |
+| **One action a side, any two to four knocks** | Two knocks and three used to be separate triggers, four actions in all. But 44 of 79 teaching tries were refused for the wrong number of knocks. Half the actions went, and the counting went with them. |
+| **When unsure, do nothing** | Every knock must read as the same side, and together they must be at least 80% sure. Some real knocks have to be repeated. A song that stops by itself would cost more trust. |
+| **Teach before anything runs** | A minute of setup before the first action. In return it knows your strength, your pace and your two sides instead of guessing them. |
+| **Root for the sensor and nothing else** | Only root can read the sensor, so installing asks for a password. That part is a small service that reports knocks. The app that runs your actions is an ordinary one. |
+| **Off closes the sensor** | After switching on, the first reading takes 0.12 s. In return, off costs nothing. It used to keep listening while off, at 3.8% of a CPU core. |
+| **Pick from menus, nothing to type** | Running another app's menu commands needs the Accessibility permission, and that app open once to read them. |
 
-Needs an Apple Silicon MacBook, macOS 15 or later, and Xcode or the Swift toolchain.
+## Architecture
 
-```sh
-./scripts/install.sh
+```mermaid
+flowchart TD
+  subgraph service["Sensor service"]
+    direction LR
+    sensor["Motion sensor,<br/>800 readings a second"] --> detector["Tap detector"] --> knock["A knock: strength, time,<br/>first 80 ms of motion"] --> socket["Unix socket"]
+  end
+  subgraph app["Menu bar app"]
+    direction LR
+    group["Groups knocks<br/>until they stop"] --> checks["Drops bumps,<br/>typing, movement"] --> side["Side model:<br/>left or right"] --> action["Runs your action"]
+  end
+  service --> app
 ```
 
-This builds everything, installs the service (asks for your password once) and opens the app. A hand icon appears in the menu bar. Click it, then:
+Everything runs on the Mac. The service runs as root under launchd and opens the sensor only while the app asks for knocks. The app keeps your triggers and taught knocks in `~/Library/Application Support/Knockd`, and a log of knocks, never keys, in `~/Library/Logs/Knockd.log`. Neither has any network code.
 
-1. **Start** the quick setup: knock 8 times on the left palm rest, then 8 on the right. It saves by itself.
-2. **Flip on** the triggers you want and pick what each does from the dropdown. ▶ tries it.
+## Hard problems
 
-If you pick a key press (play/pause, volume, screenshot), the app asks for Accessibility permission once.
+**Telling left from right.** A knock beside the trackpad tips the Mac toward that corner, so the first version learned which way it turned. It got 95% of its own teaching right, then refused three deliberate doubles in a row as "on both sides". The cause: a knocked Mac rocks back a moment later, sometimes harder than it went. In 9 of 40 real knocks, the hardest moment was the swing back.
 
-Remove it with `./scripts/uninstall.sh` (add `--all` to delete your settings too).
+What holds is the line it rocks along. Pitch and roll reverse almost together, so pitch × roll keeps its sign while each of them flips:
 
-## Actions
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/knocks-dark.svg">
+  <img src="docs/knocks-light.svg" width="680" alt="Forty real knocks on a dial of pitch against roll, by which way the Mac was turning at the hardest moment. Of 20 left knocks, 13 were turning one way and 7 the other, but 19 are in the two opposite quarters marked blue. Of 20 right knocks, 10 were turning each way, but 17 are in the two marked orange.">
+</picture>
+</p>
 
-The dropdown has media keys, two screenshot options (whole screen or pick an area), lock screen, any of your Apple Shortcuts, and any app you pick.
+Taught on one session and read on the other, 13 hours apart ([side reading](Sources/KnockCore/Tap.swift), [model](Sources/KnockCore/SideModel.swift), [test](Tests/KnockCoreTests/RealKnockTests.swift)):
 
-## Tuning and debugging
+| | Which way it turns | Which line it tips along |
+| --- | --- | --- |
+| Sides read right, of 40 knocks | 16 (a coin gets 20) | **34** |
+| Doubles that run the right action, of 20 | 4 | **14** |
+| Doubles that run the wrong one | 5 | **0** |
 
-- **Sensitivity** is set by the left/right setup from how hard you knock. Use **Teach my knock** again if knocks stop registering.
-- **Typing and clicking** shake the chassis too, so knocks within about 0.3 s of a key press or click are ignored.
-- **Moving the Mac** pauses detection.
-- **Knock log**: `~/Library/Logs/KnockKnock.log` lists every knock and pattern, and says why nothing fired when nothing did (too slow, too many knocks, just typed, no action set).
+A double here is two of those knocks in a row. Teaching asks again when a knock is unclear, so these are the clearer ones.
 
-Try the detector from a terminal (stop the service first, or it will keep the sensor busy):
+**Bumps that pass for knocks.** Moving the Mac once opened a new chat by itself: a light tap, a hit nearly five times as hard, and an echo. A double knocked on purpose is even. In the least even one in the log, the softer knock was 43% of the harder, and in this it was 21%. So hits under 30% of a burst's hardest no longer count ([rule](Sources/KnockCore/CountRule.swift)).
 
-```sh
-swift build -c release
-sudo .build/release/knockd --probe     # raw sensor values once a second
-sudo .build/release/knockd --detect    # each knock, plus grouped ×2 / ×3 patterns
+Replayed over the log, the teaching tries that counted still do, 59 of 77. Of 201 other bursts, three changed: this one and a lone knock with faint echoes stopped counting, and a burst of five became four.
+
+**A sensor with no manual.** It sends nothing at all until every driver in its family is switched on with 32-bit values. Then readings arrive in bunches, up to 14 ms late, when the side is read partly from a knock's first 15 ms. Each reading carries its own timestamp, so knocks are timed by those ([sensor](Sources/knockd/SPUSensor.swift)). A firm knock also tipped the Mac enough to pass for someone picking it up, which hid the next knock, so turning is ignored for half a second after one ([detector](Sources/KnockCore/TapDetector.swift)).
+
+## Results
+
+- **95 tests pass**, with no sensor and no packages needed. They check that:
+  - on a simulated Mac taught on a desk, then moved to another desk, a bed and a lap, at least 39 of 40 knocks a side read right
+  - the 40 real knocks score exactly what the table above says
+  - knocks near typing, clicks or movement, or while an action runs, are dropped and never replayed
+  - a sensor service older than the app can't run anything
+  - settings saved by older versions keep their actions
+- **About 2.5% of one CPU core** while listening, and **0.0%** switched off, on an M3 MacBook Air.
+- **Not measured:** how often a bump still gets through in a normal week, real knocks on a bed or a lap, and anyone else's knocks.
+
+## How it was built
+
+1. **Hearing a knock.** A service, a detector and a first menu bar app. The first probe read 0 Hz until the sensor's whole family of drivers was awake.
+2. **A popover that takes clicks.** On macOS 26, SwiftUI's menu bar extra opened for accessibility tools and ignored real clicks. The icon and popover are AppKit now, with SwiftUI inside.
+3. **Teaching like Touch ID.** One prompt at a time, with a ring that fills, replaced knocking eight times on one side and then eight on the other.
+4. **Four triggers to two.** The log showed counting was what failed, so it went.
+5. **Bumps.** Wrong actions in the log became rules, each with a test: both sides, too soft, just moved, uneven.
+6. **The side, again.** Three refused doubles led back to the saved knocks, and those to the line the Mac tips along.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| App | Swift 6.3, SwiftUI views in an AppKit menu bar popover |
+| Sensor service | Swift and IOKit, run by launchd |
+| Between them | JSON lines over a Unix socket |
+| Side model | Linear discriminant on three numbers, 116 lines of Swift |
+| Testing | Swift Testing and XCTest |
+| Cost | None: no servers, no accounts, no dependencies |
+
+## Run it locally
+
+You need a MacBook with Apple silicon, macOS 15 or later, and Xcode with Swift 6. Not every model has the motion sensor, so the installer looks for it before it changes anything.
+
+```bash
+git clone https://github.com/bhnsadhu/knockd.git
+cd knockd
+./scripts/install.sh      # build, then install the app and the sensor service (asks for your password)
+swift test                # 95 tests
+./scripts/uninstall.sh    # remove both and keep your settings (add --all to remove those too)
 ```
 
-Service log: `/var/log/knockd.log`. Tests: `swift test`.
+Click the hand in the menu bar and press **Start** to teach it. To update, pull and run `install.sh` again: triggers and teaching are kept.
 
-## Notes
+## Project structure
 
-- The motion sensor is undocumented Apple hardware (`AppleSPUHIDDevice`, vendor usage page `0xFF00`). A macOS update could change it.
-- The app is signed ad hoc, so macOS may ask you to grant Accessibility again after each rebuild.
+```
+Sources/
+  KnockCore/            Shared: detection, side reading, messages
+    TapDetector.swift     Motion in, knocks out
+    CountRule.swift       Which hits in a burst are knocks
+    Tap.swift             One knock, and how it tipped the Mac
+    SideModel.swift       Left or right, from taught knocks
+  knockd/               The sensor service: sensor, detector, socket
+  KnockdApp/            The menu bar app: popover, teaching, checks, actions
+Tests/                  95 tests, 40 real knocks among them
+scripts/                Build, install, uninstall
+```
+
+## What's next
+
+Known limits:
+
+- Tested on one Mac, with one person's knocks.
+- The sensor is undocumented. A macOS update could change it or take it away.
+- Taught on one session and read on the other, 6 of 20 doubles did nothing in the test above. Teaching again takes a minute.
+- Build from source only.
+
+Next:
+
+- Teach with the newest reading, the first 15 ms of a knock. It did best on simulated knocks, and no real ones have been through it yet.
+- Count wrong and missed actions over a week of normal use. Those two numbers decide whether 80% sure is the right bar.
+- Try it on other MacBooks, and with other people's knocks.
