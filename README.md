@@ -41,11 +41,11 @@ The Mac can feel a knock there. It has an accelerometer and a gyroscope, though 
 flowchart TD
   subgraph service["Sensor service"]
     direction LR
-    sensor["Motion sensor,<br/>800 readings a second"] --> detector["Tap detector"] --> knock["A knock: strength, time,<br/>first 80 ms of motion"] --> socket["Unix socket"]
+    sensor["Motion sensor<br/>at 800 Hz"] --> detector["Tap detector"] --> knock["Each knock:<br/>strength, motion"] --> socket["Unix socket"]
   end
   subgraph app["Menu bar app"]
     direction LR
-    group["Groups knocks<br/>until they stop"] --> checks["Drops bumps,<br/>typing, movement"] --> side["Side model:<br/>left or right"] --> action["Runs your action"]
+    group["Groups knocks<br/>until they stop"] --> checks["Drops bumps<br/>and typing"] --> side["Side model:<br/>left or right"] --> action["Runs your action"]
   end
   service --> app
 ```
