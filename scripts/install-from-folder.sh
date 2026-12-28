@@ -47,4 +47,8 @@ rm -rf /Applications/Knockd.app /Applications/KnockKnock.app
 ditto Knockd.app /Applications/Knockd.app
 open /Applications/Knockd.app
 
-echo "Done. Click the hand icon in the menu bar and teach Knockd your knock."
+if grep -q '"sideModel"' "$HOME/Library/Application Support/Knockd/config.json" 2>/dev/null; then
+    echo "Done. Your actions and your knock are kept."
+else
+    echo "Done. Click the hand icon in the menu bar and teach Knockd your knock."
+fi
