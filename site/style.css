@@ -132,7 +132,7 @@ h1 span { display: inline-block; }
 .deck:not(.drawn) .pad { box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.3); }
 .tell { position: absolute; left: 28.5%; width: 43%; bottom: 24px; pointer-events: none; }
 .tell a { pointer-events: auto; }
-.lead { font-size: clamp(20px, 2cqw, 30px); font-weight: 600; line-height: 1.24; letter-spacing: -0.024em; text-wrap: pretty; margin-bottom: 22px; }
+.lead { font-size: clamp(20px, 2cqw, 30px); font-weight: 600; line-height: 1.3; letter-spacing: -0.024em; text-wrap: pretty; margin-bottom: 22px; }
 .button, .copy {
   display: inline-flex;
   align-items: center;
