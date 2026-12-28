@@ -122,7 +122,7 @@ You need a MacBook with Apple silicon, macOS 15 or later, and Xcode with Swift 6
 git clone https://github.com/bhnsadhu/knockd.git
 cd knockd
 ./scripts/install.sh      # build and install (asks for your password)
-swift test                # 95 tests
+swift test                # 96 tests
 ./scripts/uninstall.sh    # remove it, keep your settings (--all removes those too)
 ```
 
@@ -139,7 +139,7 @@ Sources/
     SideModel.swift       Left or right, from taught knocks
   knockd/               The sensor service: sensor, detector, socket
   KnockdApp/            The menu bar app: popover, teaching, checks, actions
-Tests/                  95 tests, 40 real knocks among them
+Tests/                  96 tests, 40 real knocks among them
 scripts/                Build, install, uninstall
 site/                   The website: plain HTML, CSS and JavaScript, no build step
 ```

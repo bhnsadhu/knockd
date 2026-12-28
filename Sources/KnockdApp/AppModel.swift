@@ -174,6 +174,20 @@ struct CalibrationSession: Equatable {
     }
 }
 
+/// What the popover shows of a report from the service.
+struct SensorState: Equatable {
+    let isOK: Bool
+    let isMoving: Bool
+    /// Readings a second, to the nearest 50, so it holds still.
+    let rate: Int
+
+    init(_ status: SensorStatus) {
+        isOK = status.sensorOK
+        isMoving = status.moving
+        rate = Int((status.accelRate / 50).rounded() * 50)
+    }
+}
+
 @Observable
 final class AppModel {
     static let shared = AppModel()
@@ -191,12 +205,18 @@ final class AppModel {
     var connected = false {
         didSet { if !connected { grouper.reset() } }
     }
-    var status: SensorStatus? {
+    /// The service's latest report. One comes ten times a second, so nothing on
+    /// screen reads it: SwiftUI would lay out the whole popover for each, even a
+    /// closed one, and that took 9% of a CPU core. Views get `sensor`.
+    @ObservationIgnored var status: SensorStatus? {
         didSet {
             if status?.moving == true { lastMoved = latestTime }
             if status?.sensorOK != true || status?.moving == true { grouper.reset() }
+            let new = status.map(SensorState.init)
+            if new != sensor { sensor = new }
         }
     }
+    private(set) var sensor: SensorState?
     var daemonError: String? {
         didSet { if daemonError != nil { grouper.reset() } }
     }
@@ -314,7 +334,7 @@ final class AppModel {
         if !connected { return .error }
         if serviceNeedsUpdate { return .error }
         if daemonError != nil { return .error }
-        guard wantsKnocks, let status, status.sensorOK, !status.moving else { return .warning }
+        guard wantsKnocks, let sensor, sensor.isOK, !sensor.isMoving else { return .warning }
         return isChoosingCommand && !isTeaching ? .warning : .ok
     }
 
@@ -328,7 +348,7 @@ final class AppModel {
     /// Teaching needs a service that is running, up to date and hearing the
     /// sensor. While paused the sensor is closed, and teaching opens it.
     var canTeach: Bool {
-        connected && !serviceNeedsUpdate && daemonError == nil && (!wantsKnocks || status?.sensorOK == true)
+        connected && !serviceNeedsUpdate && daemonError == nil && (!wantsKnocks || sensor?.isOK == true)
     }
 
     var statusText: String {
@@ -336,13 +356,12 @@ final class AppModel {
         if serviceNeedsUpdate { return "Background service outdated — reinstall Knockd" }
         if let daemonError { return daemonError }
         if !wantsKnocks { return "Paused" }
-        guard let status else { return "Connecting…" }
-        if !status.sensorOK { return "Motion sensor isn't responding" }
-        if isTeaching { return status.moving ? "Keep the Mac still" : "Learning your knock" }
+        guard let sensor else { return "Connecting…" }
+        if !sensor.isOK { return "Motion sensor isn't responding" }
+        if isTeaching { return sensor.isMoving ? "Keep the Mac still" : "Learning your knock" }
         if isChoosingCommand { return "Paused while choosing a command" }
-        if status.moving { return "Paused while the Mac is moving" }
-        let rate = Int((status.accelRate / 50).rounded() * 50)
-        return rate > 0 ? "Listening · \(rate) Hz" : "Listening"
+        if sensor.isMoving { return "Paused while the Mac is moving" }
+        return sensor.rate > 0 ? "Listening · \(sensor.rate) Hz" : "Listening"
     }
 
     var menuSymbol: String {
@@ -362,7 +381,7 @@ final class AppModel {
             }
         case .status:
             status = message.status
-            if message.status?.sensorOK == true { daemonError = nil }
+            if daemonError != nil, message.status?.sensorOK == true { daemonError = nil }
         case .tap:
             if let tap = message.tap { handleTap(tap) }
         case .error:

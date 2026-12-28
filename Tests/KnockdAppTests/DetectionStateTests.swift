@@ -431,6 +431,32 @@ struct DetectionStateTests {
         #expect(told.last?.threshold == model.config.threshold && model.config.enabled)
     }
 
+    /// Reports keep coming ten times a second, popover open or not. Only one that
+    /// changes what's on screen may have it drawn again.
+    @Test func reportsThatShowNothingNewDrawNothing() {
+        let model = model()
+        func draws(_ change: (inout SensorStatus) -> Void) -> Bool {
+            final class Flag: @unchecked Sendable { var isUp = false }
+            let flag = Flag()
+            withObservationTracking {
+                _ = (model.statusText, model.health, model.canTeach, model.menuSymbol, model.message)
+            } onChange: { flag.isUp = true }
+            var status = healthy
+            change(&status)
+            model.handle(DaemonMessage(kind: .status, status: status))
+            return flag.isUp
+        }
+        for i in 1...20 {
+            #expect(!draws { ($0.level, $0.noise, $0.accelRate) = (Double(i) / 100, Double(i) / 1000, 990 + Double(i)) })
+        }
+        #expect(draws { $0.moving = true } && model.statusText == "Paused while the Mac is moving")
+        #expect(draws { _ in } && model.statusText == "Listening · 1000 Hz")
+        #expect(draws { $0.accelRate = 800 } && model.statusText == "Listening · 800 Hz")
+        #expect(draws { $0.sensorOK = false } && model.health == .warning)
+        model.daemonError = "No data from the motion sensor"
+        #expect(draws { _ in } && model.daemonError == nil)
+    }
+
     @Test func teachingNeedsAWorkingService() {
         let model = model()
         #expect(model.canTeach)
