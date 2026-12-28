@@ -93,7 +93,7 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
   - a report that shows nothing new redraws nothing
   - a sensor service older than the app can't run anything
   - settings saved by older versions keep their actions
-- **About 1.2% of one CPU core** while listening, app and service together, and **0.1%** switched off, on an M3 MacBook Air.
+- **About 1.2% of one CPU core** while listening, app and service together. That rises to about 2% while you type, and falls to **0.1%** switched off. Measured on an M3 MacBook Air.
 - **Not measured:** how often a bump still gets through in a normal week, real knocks on a bed or a lap, and anyone else's knocks.
 
 ## How it was built
