@@ -14,26 +14,36 @@ public struct CountRule: Equatable, Sendable {
     /// A last hit under this fraction of the knock before it is the hand
     /// coming to rest. Zero turns this off.
     public var trailingRatio: Double
+    /// A harder hit this soon after another is the same knock arriving.
+    public var fastestPair: Double
 
-    public init(refractory: Double, weakRatio: Double, trailingRatio: Double) {
+    public init(refractory: Double, weakRatio: Double, trailingRatio: Double, fastestPair: Double = 0) {
         self.refractory = refractory
         self.weakRatio = weakRatio
         self.trailingRatio = trailingRatio
+        self.fastestPair = fastestPair
     }
 
     /// Knocks in a pattern are about as hard as each other: the least even one
     /// knocked on purpose in the log was 0.43. A light tap and then a hard hit
     /// that ran an action by themselves were 0.21.
-    public static let standard = CountRule(refractory: 0.2, weakRatio: 0.3, trailingRatio: 0.5)
+    ///
+    /// The fastest double knocked on purpose was 0.22 s apart. Three pairs of
+    /// bumps that ran an action by themselves were 0.12 to 0.13 s apart.
+    public static let standard = CountRule(refractory: 0.2, weakRatio: 0.3, trailingRatio: 0.5, fastestPair: 0.18)
 
     /// The hits in `taps` that are deliberate knocks.
     public func knocks(_ taps: [Tap]) -> [Tap] {
         guard let strongest = taps.map(\.magnitude).max() else { return [] }
         var kept: [Tap] = []
         for tap in taps where tap.magnitude >= strongest * weakRatio {
-            if let previous = kept.last, tap.time - previous.time < refractory,
-               tap.magnitude < previous.magnitude {
-                continue
+            if let previous = kept.last {
+                let gap = tap.time - previous.time
+                if tap.magnitude < previous.magnitude {
+                    if gap < refractory { continue }
+                } else if gap < fastestPair {
+                    kept.removeLast()  // one knock, and this is the hard part of it
+                }
             }
             kept.append(tap)
         }

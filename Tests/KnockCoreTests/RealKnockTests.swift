@@ -68,22 +68,24 @@ struct RealKnockTests {
         /// Knocks read as the side they were on, of 40.
         var sides = 0
         /// The same knocks taken two at a time, as a double: 20 of them. As in the
-        /// app, both must read the same side and be at least 80% sure together.
+        /// app, both must read the same side, be at least 80% sure together and be
+        /// at least 40% like the knocks taught there.
         var ranRight = 0, ranWrong = 0
     }
 
-    /// Teaches on each session and reads the other. `score` is above 0 for left.
-    private func teachOnOneReadTheOther(
-        _ teach: (RealKnocks.Session) throws -> ([Double]) -> Double
-    ) throws -> Result {
+    /// Teaches on each session and reads the other, by what `read` takes from a knock.
+    private func teachOnOneReadTheOther(_ read: ([Double]) -> [Double]) throws -> Result {
         let sure = log(0.8 / 0.2)
         var result = Result()
         for (taught, other) in [(0, 1), (1, 0)] {
-            let score = try teach(RealKnocks.sessions[taught])
+            let model = try #require(SideModel.train(left: RealKnocks.sessions[taught].left.map(read),
+                                                     right: RealKnocks.sessions[taught].right.map(read)))
+            #expect(model.accuracy >= 0.9)
             for (rows, sign) in [(RealKnocks.sessions[other].left, 1.0), (RealKnocks.sessions[other].right, -1.0)] {
-                let scores = rows.map { score($0) * sign }
+                let knocks = rows.map(read), scores = knocks.map { model.score($0) * sign }
                 result.sides += scores.filter { $0 > 0 }.count
                 for i in stride(from: 0, to: scores.count, by: 2) {
+                    guard model.likeness(Array(knocks[i...(i + 1)])) >= 0.4 else { continue }
                     let pair = scores[i...(i + 1)], sum = pair.reduce(0, +)
                     if pair.allSatisfy({ $0 > 0 }), sum >= sure { result.ranRight += 1 }
                     if pair.allSatisfy({ $0 < 0 }), sum <= -sure { result.ranWrong += 1 }
@@ -94,23 +96,15 @@ struct RealKnockTests {
     }
 
     @Test func howTheMacTipsCarriesOverToAnotherSession() throws {
-        let result = try teachOnOneReadTheOther { taught in
-            let model = try #require(SideModel.train(savedLeft: taught.left, savedRight: taught.right))
-            #expect(model.accuracy >= 0.9)
-            return { model.score(Tap.sideFeatures(of: $0)) }
-        }
-        #expect(result == Result(sides: 34, ranRight: 14, ranWrong: 0))
+        let result = try teachOnOneReadTheOther(Tap.sideFeatures(of:))
+        #expect(result == Result(sides: 34, ranRight: 13, ranWrong: 0))
     }
 
     /// What it replaced: the directions themselves. Where it was taught it looks
     /// just as good; anywhere else it does worse than a coin.
     @Test func whichWayItTurnsDoesNot() throws {
-        let result = try teachOnOneReadTheOther { taught in
-            let model = try #require(SideModel.train(left: taught.left, right: taught.right))
-            #expect(model.accuracy >= 0.9)
-            return { model.score($0) }
-        }
-        #expect(result == Result(sides: 16, ranRight: 4, ranWrong: 5))
+        let result = try teachOnOneReadTheOther { $0 }
+        #expect(result == Result(sides: 16, ranRight: 3, ranWrong: 4))
     }
 
     /// Nine of the 40 peaked turning the opposite way to the knock as a whole, but

@@ -190,7 +190,7 @@ struct SensorState: Equatable {
 
 @Observable
 final class AppModel {
-    static let shared = AppModel()
+    static let shared = AppModel(pointerIdle: InputMonitor.pointerIdle)
 
     var config: AppConfig {
         didSet {
@@ -257,6 +257,8 @@ final class AppModel {
     @ObservationIgnored private var grouper = PatternGrouper(minCount: TriggerSlot.knockCounts.lowerBound,
                                                              maxCount: TriggerSlot.knockCounts.upperBound)
     @ObservationIgnored private var recentInput: [Double] = []
+    /// Seconds since the pointer last moved.
+    @ObservationIgnored private let pointerIdle: () -> Double
     /// Knocks before this time are ignored: the action's own sound and the
     /// user's follow-through shake the chassis right after a trigger fires.
     @ObservationIgnored private var quietUntil = -Double.infinity
@@ -279,11 +281,20 @@ final class AppModel {
     /// A pattern whose side is less certain than this does nothing, so a
     /// muddled knock never runs the other side's action.
     static let minSideConfidence = 0.8
-    /// Bumps from typing, shifting the Mac or setting something down are far
+    /// Knocks must tip the Mac at least this much like the ones you taught on
+    /// that side. In the log, bumps that tipped it neither way ran the right's
+    /// action at 0.20 to 0.27. The least alike of 29 real doubles was 0.41.
+    static let minLikeness = 0.4
+    /// Bumps from typing, shifting the Mac or setting something down are mostly
     /// softer than a deliberate knock. A pattern's strongest knock must reach
     /// this share of your usual knock, and every knock in it the smaller share.
-    static let minPeakShare = 0.5
-    static let minKnockShare = 0.25
+    static let minPeakShare = 0.8
+    static let minKnockShare = 0.5
+    /// A hand leaving or landing on the keys or trackpad bumps the Mac too. So
+    /// both must be left alone this long before the first knock, and until this
+    /// long after the last: someone who knocked waits to see it work.
+    static let handsOffBefore = 0.35
+    static let handsOffAfter = 0.4
     @ObservationIgnored private let client = DaemonClient()
     @ObservationIgnored private let sendToService: ((ClientMessage) -> Void)?
     /// What the service was last told.
@@ -294,10 +305,12 @@ final class AppModel {
     init(config: AppConfig = .load(), startServices: Bool = true,
          saveConfiguration: @escaping (AppConfig) -> Void = { $0.save() },
          sendToService: ((ClientMessage) -> Void)? = nil,
+         pointerIdle: @escaping () -> Double = { .infinity },
          runAction: @escaping (TriggerAction, @escaping (String?) -> Void) -> Void = ActionRunner.run) {
         self.saveConfiguration = saveConfiguration
         self.runAction = runAction
         self.sendToService = sendToService
+        self.pointerIdle = pointerIdle
         var loaded = config
         if let left = loaded.calibrationLeft, let right = loaded.calibrationRight,
            let retrained = SideModel.train(savedLeft: left, savedRight: right), retrained != loaded.sideModel {
@@ -478,6 +491,7 @@ final class AppModel {
             grouper.reset()
             return
         }
+        if grouper.pendingCount > 0 { notePointer(at: now) }
         let pattern = grouper.poll(now: now)
         logRejectedGroup()
         if let pattern { fire(pattern, at: now) }
@@ -514,9 +528,9 @@ final class AppModel {
     private func fire(_ pattern: KnockPattern, at now: Double) {
         guard canListen else { return }
         // A keyboard/click event can arrive after its vibration was detected.
-        guard !config.suppressWhileTyping || !pattern.taps.contains(where: { isNearInput($0.time) }) else {
+        guard !config.suppressWhileTyping || !handsWereBusy(during: pattern) else {
             KnockLog.ignored("\(pattern.count) knocks: typing or using the trackpad at the same time")
-            explain("Too close to a key or a click. Try again.")
+            explain("Hand on the keys or trackpad. Try again.")
             return
         }
         if let first = pattern.taps.first, first.time - lastMoved < Self.settleAfterMoving {
@@ -557,6 +571,12 @@ final class AppModel {
             explain("Not sure which side. Try again.")
             return
         }
+        let likeness = sideModel.likeness(pattern.taps)
+        guard likeness >= Self.minLikeness else {
+            KnockLog.ignored("\(pattern.count) knocks: tipped the Mac only \(Int(likeness * 100))% as much as yours on the \(side.rawValue)" + droppedNote)
+            explain("Not sure which side. Try again.")
+            return
+        }
         guard let slot = TriggerSlot.slot(side: side) else { return }
         let action = config.action(for: slot)
         lastSlot = slot
@@ -590,6 +610,13 @@ final class AppModel {
         inputMonitor = InputMonitor { [weak self] in self?.noteInput() }
     }
 
+    /// Notes when the pointer last moved. Only asked while a pattern is open, so
+    /// moving the pointer costs nothing the rest of the time.
+    private func notePointer(at now: Double) {
+        let idle = pointerIdle()
+        if idle < 2 { noteInput(at: now - idle) }
+    }
+
     func noteInput(at now: Double = Date().timeIntervalSince1970) {
         recentInput.append(now)
         recentInput.removeAll { now - $0 > 2 }
@@ -598,7 +625,12 @@ final class AppModel {
     /// Keys and trackpad clicks shake the chassis too. Ignore knocks that land
     /// just before or after one.
     private func isNearInput(_ time: Double) -> Bool {
-        recentInput.contains { time - $0 > -0.15 && time - $0 < 0.35 }
+        recentInput.contains { time - $0 > -0.15 && time - $0 < Self.handsOffBefore }
+    }
+
+    private func handsWereBusy(during pattern: KnockPattern) -> Bool {
+        guard let first = pattern.taps.first?.time, let last = pattern.taps.last?.time else { return false }
+        return recentInput.contains { $0 > first - Self.handsOffBefore && $0 < last + Self.handsOffAfter }
     }
 
     private func refreshTrust() {
@@ -765,6 +797,11 @@ final class InputMonitor {
         }) {
             monitors.append(local)
         }
+    }
+
+    /// Seconds since a hand last moved the pointer.
+    static func pointerIdle() -> Double {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
     }
 
     /// Momentum scrolling keeps going after the fingers have left the trackpad.

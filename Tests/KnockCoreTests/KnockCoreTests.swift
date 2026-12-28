@@ -90,6 +90,16 @@ final class KnockCoreTests: XCTestCase {
         XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.275), (0.44, 0.643)])).count, 2)
     }
 
+    func testTwoHitsFasterThanAHandAreOneKnock() {
+        // From the log: these ran an action by themselves.
+        for hits in [[(0, 0.085), (0.13, 0.183)], [(0, 0.046), (0.12, 0.085)]] {
+            let knocks = CountRule.standard.knocks(burst(hits))
+            XCTAssertEqual(knocks.map(\.magnitude), [hits[1].1])  // the hard part of it is what's kept
+        }
+        // The fastest double knocked on purpose.
+        XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.110), (0.22, 0.126)])).count, 2)
+    }
+
     func testFourEvenKnocksStayFour() {
         XCTAssertEqual(CountRule.standard.knocks(burst([(0, 0.195), (0.40, 0.157), (0.81, 0.235), (1.23, 0.205)])).count, 4)
     }

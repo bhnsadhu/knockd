@@ -43,6 +43,19 @@ public struct SideModel: Codable, Equatable, Sendable {
         return (s >= 0 ? .left : .right, max(p, 1 - p))
     }
 
+    /// How much `taps` are like the knocks taught on the side they read as, on
+    /// average: 1 for a typical taught knock, 0 for one halfway between the sides.
+    ///
+    /// `classify` only says which side is nearer. A bump that tips the Mac
+    /// neither way is nearer to one of them too, while looking like neither.
+    public func likeness(_ taps: [Tap]) -> Double { likeness(taps.map(\.sideFeatures)) }
+
+    func likeness(_ knocks: [[Double]]) -> Double {
+        let typical = score(meanLeft)  // and the same below zero for the right
+        guard !knocks.isEmpty, typical > 0 else { return 0 }
+        return abs(knocks.reduce(0.0) { $0 + score($1) }) / Double(knocks.count) / typical
+    }
+
     public static func train(left: [Tap], right: [Tap]) -> SideModel? {
         train(savedLeft: left.map(\.saved), savedRight: right.map(\.saved))
     }

@@ -45,12 +45,12 @@ struct DetectionStateTests {
         SensorStatus(level: 0, noise: 0, threshold: 0.05, accelRate: 1000, gyroRate: 1000, moving: false, sensorOK: true)
     }
 
-    private func model() -> AppModel {
+    private func model(pointerIdle: @escaping () -> Double = { .infinity }) -> AppModel {
         var config = AppConfig()
         config.playSound = false
         config.sideModel = SideModel.train(left: Array(repeating: tap(0), count: 4),
                                            right: Array(repeating: tap(0, side: -1), count: 4))
-        let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in })
+        let model = AppModel(config: config, startServices: false, saveConfiguration: { _ in }, pointerIdle: pointerIdle)
         model.connected = true
         model.status = healthy
         return model
@@ -171,6 +171,40 @@ struct DetectionStateTests {
         model.noteInput(at: 10.35)
         model.tick(now: 11)
         #expect(model.lastSlot == nil)
+    }
+
+    @Test func handGoingBackToTheKeysRightAfterIsNotAKnock() {
+        // Coming down to type, a hand bumps the palm rest first.
+        let model = model()
+        addDouble(model)
+        model.noteInput(at: 10.6)
+        model.tick(now: 11)
+        #expect(model.lastSlot == nil)
+        addDouble(model, start: 12)
+        model.noteInput(at: 12.8)         // long enough after to have waited for it
+        model.tick(now: 13)
+        #expect(model.lastSlot == .left)
+    }
+
+    @Test func movingThePointerIsAHandOnTheMac() {
+        var moved = 10.1
+        var now = 0.0
+        let model = model(pointerIdle: { now - moved })
+        func tick(_ time: Double) {
+            now = time
+            model.tick(now: time)
+        }
+        addDouble(model)
+        tick(10.35)
+        moved = 10.95                     // and again, long after
+        tick(11)
+        #expect(model.lastSlot == nil)
+
+        moved = 19.5                      // stopped half a second before knocking
+        addDouble(model, start: 20)
+        tick(20.35)
+        tick(21)
+        #expect(model.lastSlot == .left)
     }
 
     @Test func suppressedTapCannotBridgeTwoUnrelatedKnocks() {

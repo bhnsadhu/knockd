@@ -29,7 +29,7 @@ The Mac can feel a knock there. It has an accelerometer and a gyroscope, though 
 | Decision | Trade-off |
 | --- | --- |
 | **One action a side, any two to four knocks** | Two knocks and three used to be separate triggers, four actions in all. But 44 of 79 teaching tries were refused for the wrong number of knocks. Half the actions went, and the counting went with them. |
-| **When unsure, do nothing** | Every knock must read as the same side, and together they must be at least 80% sure. Some real knocks have to be repeated. A song that stops by itself would cost more trust. |
+| **When unsure, do nothing** | Knocks must read as one side, be about as hard as the ones you taught, and tip the Mac the same way. Some real knocks have to be repeated. An app that opens by itself costs more trust. |
 | **Teach before anything runs** | A minute of setup before the first action. In return it knows your strength, your pace and your two sides instead of guessing them. |
 | **Root for the sensor and nothing else** | Only root can read the sensor, so installing asks for a password. That part is a small service that reports knocks. The app that runs your actions is an ordinary one. |
 | **Off closes the sensor** | After switching on, the first reading takes about 0.15 s. In return, off costs 0.1% of a CPU core. It used to keep listening while off, at 3.8%. |
@@ -70,14 +70,30 @@ Taught on one session and read on the other, 13 hours apart ([side reading](Sour
 | | Which way it turns | Which line it tips along |
 | --- | --- | --- |
 | Sides read right, of 40 knocks | 16 (a coin gets 20) | **34** |
-| Doubles that run the right action, of 20 | 4 | **14** |
-| Doubles that run the wrong one | 5 | **0** |
+| Doubles that run the right action, of 20 | 3 | **13** |
+| Doubles that run the wrong one | 4 | **0** |
 
 A double here is two of those knocks in a row. Teaching asks again when a knock is unclear, so these are the clearer ones.
 
 **Bumps that pass for knocks.** Moving the Mac once opened a new chat by itself: a light tap, a hit nearly five times as hard, and an echo. A double knocked on purpose is even. In the least even one in the log, the softer knock was 43% of the harder, and in this it was 21%. So hits under 30% of a burst's hardest no longer count ([rule](Sources/KnockCore/CountRule.swift)).
 
-Replayed over the log, the teaching tries that counted still do, 59 of 77. Of 201 other bursts, three changed: this one and a lone knock with faint echoes stopped counting, and a burst of five became four.
+Then came the first night on a Mac in use. Nine bumps ran an action by themselves, all on the right, and Knockd got switched off seconds after the ninth. The log showed three causes, and each is a rule now:
+
+- **Tipping neither way.** The model always names the nearer side. The taught right knocks had tipped the Mac less than the left ones, so a bump that didn't tip it at all was nearer to right, and read as 99% sure. Now knocks must be at least 40% like the taught ones ([model](Sources/KnockCore/SideModel.swift)).
+- **Too soft.** Half as hard as usual was enough. Now it's 80%.
+- **Too fast.** Two hits 0.12 s apart counted as two knocks. The fastest double knocked on purpose was 0.22 s, so hits under 0.18 s apart are one.
+
+The same night, replayed through the app before and after ([test](Tests/KnockdAppTests/RealEveningTests.swift)):
+
+| | Before | Now |
+| --- | --- | --- |
+| Bursts of bumps that run an action, of 65 | 10 | **0** |
+| The same, with every bump varied at random, on average | 13 | **0.9** |
+| Doubles knocked on purpose that run the right action, of 12 | 12 | **11** |
+
+The rules were chosen on this night, so the middle row is the better guess at the next one. The double that stopped working was the softest.
+
+A hand coming down to type bumps the Mac too. So nothing runs if the keys or trackpad were in use just before, between or within 0.4 s after the knocks. The log doesn't record typing, so what that adds isn't in the table.
 
 **A sensor with no manual.** It sends nothing until every driver in its family is switched on, with 32-bit values. Readings then arrive in bunches, up to 14 ms late, and the side is read partly from a knock's first 15 ms. So knocks are timed by the stamp on each reading ([sensor](Sources/knockd/SPUSensor.swift)).
 
@@ -85,16 +101,17 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
 
 ## Results
 
-- **97 tests pass**, with no sensor and no packages needed. They check that:
+- **104 tests pass**, with no sensor and no packages needed. They check that:
   - on a simulated Mac taught on a desk, then moved to another desk, a bed and a lap, at least 39 of 40 knocks a side read right
-  - the 40 real knocks score exactly what the table above says
+  - the 40 real knocks score exactly what the first table above says
+  - none of that night's 65 bursts of bumps runs anything, and varied at random, at most one does
   - knocks near typing, clicks or movement, or while an action runs, are dropped and never replayed
   - readings fetched one, 16 or 129 at a time give the same knocks
   - a report that shows nothing new redraws nothing
   - a sensor service older than the app can't run anything
   - settings saved by older versions keep their actions
 - **About 1.2% of one CPU core** while listening, app and service together. That rises to about 2% while you type, and falls to **0.1%** switched off. Measured on an M3 MacBook Air.
-- **Not measured:** how often a bump still gets through in a normal week, real knocks on a bed or a lap, and anyone else's knocks.
+- **Not measured:** how often a bump gets through on another night, real knocks on a bed or a lap, and anyone else's knocks.
 
 ## How it was built
 
@@ -105,6 +122,7 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
 5. **Bumps.** Wrong actions in the log became rules, each with a test: both sides, too soft, just moved, uneven.
 6. **The side, again.** Three refused doubles led back to the saved knocks, and those to the line the Mac tips along.
 7. **Listening all day.** Six hours into real use it was taking 14% of a CPU core. The popover was being laid out ten times a second after it had closed, and the service woke 1,600 times a second to take readings one by one. It now draws only what changed and fetches readings every 20 ms.
+8. **The first night.** Nine actions ran by themselves. The night's bumps became a test, and the test three rules.
 
 ## Tech stack
 
@@ -113,7 +131,7 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
 | App | Swift 6.3, SwiftUI views in an AppKit menu bar popover |
 | Sensor service | Swift and IOKit, run by launchd |
 | Between them | JSON lines over a Unix socket |
-| Side model | Linear discriminant on three numbers, 116 lines of Swift |
+| Side model | Linear discriminant on three numbers, 129 lines of Swift |
 | Testing | Swift Testing and XCTest |
 | Cost | None: no servers, no accounts, no dependencies |
 
@@ -125,7 +143,7 @@ You need a MacBook with Apple silicon, macOS 15 or later, and Xcode with Swift 6
 git clone https://github.com/bhnsadhu/knockd.git
 cd knockd
 ./scripts/install.sh      # build and install (asks for your password)
-swift test                # 97 tests
+swift test                # 104 tests
 ./scripts/uninstall.sh    # remove it, keep your settings (--all removes those too)
 ```
 
@@ -142,7 +160,7 @@ Sources/
     SideModel.swift       Left or right, from taught knocks
   knockd/               The sensor service: sensor, detector, socket
   KnockdApp/            The menu bar app: popover, teaching, checks, actions
-Tests/                  97 tests, 40 real knocks among them
+Tests/                  104 tests, with real knocks and a night of real bumps
 scripts/                Build, install, uninstall
 site/                   The website: plain HTML, CSS and JavaScript, no build step
 ```
@@ -153,7 +171,7 @@ Known limits:
 
 - Tested on one Mac, with one person's knocks.
 - The sensor is undocumented. A macOS update could change it or take it away.
-- Taught on one session and read on the other, 6 of 20 doubles did nothing in the test above. Teaching again takes a minute.
+- Taught on one session and read on the other, 7 of 20 doubles did nothing in the test above. Teaching again takes a minute.
 - Build from source only.
 
 Next:
