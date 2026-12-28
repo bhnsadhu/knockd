@@ -32,7 +32,7 @@ The Mac can feel a knock there. It has an accelerometer and a gyroscope, though 
 | **When unsure, do nothing** | Every knock must read as the same side, and together they must be at least 80% sure. Some real knocks have to be repeated. A song that stops by itself would cost more trust. |
 | **Teach before anything runs** | A minute of setup before the first action. In return it knows your strength, your pace and your two sides instead of guessing them. |
 | **Root for the sensor and nothing else** | Only root can read the sensor, so installing asks for a password. That part is a small service that reports knocks. The app that runs your actions is an ordinary one. |
-| **Off closes the sensor** | After switching on, the first reading takes 0.12 s. In return, off costs nothing. It used to keep listening while off, at 3.8% of a CPU core. |
+| **Off closes the sensor** | After switching on, the first reading takes about 0.15 s. In return, off costs 0.1% of a CPU core. It used to keep listening while off, at 3.8%. |
 | **Pick from menus, nothing to type** | Running another app's menu commands needs the Accessibility permission, and that app open once to read them. |
 
 ## Architecture
@@ -85,13 +85,15 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
 
 ## Results
 
-- **95 tests pass**, with no sensor and no packages needed. They check that:
+- **97 tests pass**, with no sensor and no packages needed. They check that:
   - on a simulated Mac taught on a desk, then moved to another desk, a bed and a lap, at least 39 of 40 knocks a side read right
   - the 40 real knocks score exactly what the table above says
   - knocks near typing, clicks or movement, or while an action runs, are dropped and never replayed
+  - readings fetched one, 16 or 129 at a time give the same knocks
+  - a report that shows nothing new redraws nothing
   - a sensor service older than the app can't run anything
   - settings saved by older versions keep their actions
-- **About 2.5% of one CPU core** while listening, and **0.0%** switched off, on an M3 MacBook Air.
+- **About 1.2% of one CPU core** while listening, app and service together, and **0.1%** switched off, on an M3 MacBook Air.
 - **Not measured:** how often a bump still gets through in a normal week, real knocks on a bed or a lap, and anyone else's knocks.
 
 ## How it was built
@@ -102,6 +104,7 @@ A firm knock also tipped the Mac enough to pass for someone picking it up, which
 4. **Four triggers to two.** The log showed counting was what failed, so it went.
 5. **Bumps.** Wrong actions in the log became rules, each with a test: both sides, too soft, just moved, uneven.
 6. **The side, again.** Three refused doubles led back to the saved knocks, and those to the line the Mac tips along.
+7. **Listening all day.** Six hours into real use it was taking 14% of a CPU core. The popover was being laid out ten times a second after it had closed, and the service woke 1,600 times a second to take readings one by one. It now draws only what changed and fetches readings every 20 ms.
 
 ## Tech stack
 
@@ -122,7 +125,7 @@ You need a MacBook with Apple silicon, macOS 15 or later, and Xcode with Swift 6
 git clone https://github.com/bhnsadhu/knockd.git
 cd knockd
 ./scripts/install.sh      # build and install (asks for your password)
-swift test                # 96 tests
+swift test                # 97 tests
 ./scripts/uninstall.sh    # remove it, keep your settings (--all removes those too)
 ```
 
@@ -139,7 +142,7 @@ Sources/
     SideModel.swift       Left or right, from taught knocks
   knockd/               The sensor service: sensor, detector, socket
   KnockdApp/            The menu bar app: popover, teaching, checks, actions
-Tests/                  96 tests, 40 real knocks among them
+Tests/                  97 tests, 40 real knocks among them
 scripts/                Build, install, uninstall
 site/                   The website: plain HTML, CSS and JavaScript, no build step
 ```
